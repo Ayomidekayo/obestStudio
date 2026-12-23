@@ -1,6 +1,8 @@
 import { prisma } from '../../database/prisma.js';
 import type { Prisma } from '../../generated/prisma/client.ts';
-import type { RequestMetadata, StaffDirectoryQuery, UpdateStaffRolesInput, UpdateStaffStatusInput } from './users.types.js';
+import type { UpdateStaffRolesInput, UpdateStaffStatusInput } from './users.schema.ts';
+import type { RequestMetadata, StaffDirectoryQuery } from './users.types.ts';
+
 
 const staffSelect = {
   id: true,
