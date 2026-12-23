@@ -1,0 +1,868 @@
+generator client {
+  provider = "prisma-client"
+  output              = "../src/generated/prisma"
+  importFileExtension = "ts"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum ChatConversationType {
+  DIRECT
+  GROUP
+}
+
+enum UserStatus {
+  INVITED // Legacy status retained for existing records.
+  PENDING_APPROVAL
+  ACTIVE
+  SUSPENDED
+  DISABLED
+}
+
+enum ClientStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum BookingStatus {
+  RECEIVED
+  REQUESTED // legacy value retained during transition
+  UNDER_REVIEW // legacy value retained during transition
+  CONFIRMED
+  SCHEDULED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+  ON_HOLD
+}
+
+enum DiscountType {
+  PERCENTAGE
+  FIXED_AMOUNT
+}
+
+enum PackagePaymentPolicy {
+  FULL_PAYMENT
+  DEPOSIT
+  FLEXIBLE
+}
+
+enum BookingPaymentPlan {
+  PAY_IN_FULL_NOW
+  PAY_DEPOSIT_NOW
+  PAY_LATER
+}
+
+enum BookingPaymentStatus {
+  UNPAID
+  PARTIALLY_PAID
+  PAID
+  REFUND_PENDING
+  PARTIALLY_REFUNDED
+  REFUNDED
+}
+
+enum PaymentMethod {
+  PAYSTACK
+  BANK_TRANSFER
+  CASH
+  POS
+}
+
+enum PaymentTransactionStatus {
+  INITIALIZED
+  PENDING
+  SUCCESS
+  FAILED
+  REVERSED
+  REFUND_PENDING
+  REFUNDED
+}
+
+enum AnnouncementDisplayMode {
+  BANNER
+  MODAL
+}
+
+enum PhotographySessionStatus {
+  SCHEDULED
+  CONFIRMED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum PhotoAssetStatus {
+  AVAILABLE
+  ARCHIVED
+}
+
+enum PhotoSelectionStatus {
+  SELECTED
+  REMOVED
+  ASSIGNED
+}
+
+enum EditingAssignmentStatus {
+  ASSIGNED
+  IN_PROGRESS
+  SUBMITTED_FOR_REVIEW
+  REVISION_REQUESTED
+  APPROVED
+  LOCKED
+  READY_FOR_DELIVERY
+  CANCELLED
+}
+
+enum EditingPriority {
+  LOW
+  NORMAL
+  HIGH
+  URGENT
+}
+
+enum EditingTaskItemStatus {
+  WAITING
+  IN_PROGRESS
+  SUBMITTED
+  REVISION_REQUESTED
+  APPROVED
+}
+
+enum EditingReviewDecision {
+  APPROVED
+  REVISION_REQUESTED
+}
+
+model User {
+  id              String          @id @default(uuid()) @db.Uuid
+  firstName       String
+  lastName        String
+  email           String?         @unique
+  phone           String?         @unique
+  passwordHash    String?
+  status          UserStatus      @default(PENDING_APPROVAL)
+  emailVerifiedAt DateTime?
+  phoneVerifiedAt DateTime?
+  lastLoginAt     DateTime?
+  invitedById     String?         @db.Uuid
+  invitedBy       User?           @relation("UserInvitations", fields: [invitedById], references: [id], onDelete: SetNull)
+  invitees        User[]          @relation("UserInvitations")
+  roles           UserRole[]
+  photoDeliveryLinksCreated PhotoDeliveryLink[] @relation("PhotoDeliveryLinkCreator")
+  photoUploadIntents PhotoUploadIntent[] @relation("PhotoUploadIntentUploader")
+// In model User:
+galleryLinksCreated ClientGalleryLink[] @relation("ClientGalleryLinkCreator")
+  sessions        RefreshSession[]
+  clientProfile   Client?
+  assignedRoles   UserRole[]      @relation("UserRoleAssignedBy")
+  auditLogs       AuditLog[]
+  uploadedPhotoAssets PhotoAsset[] @relation("PhotoAssetUploader")
+  photographySessionsAssigned PhotographySession[] @relation("PhotographySessionPhotographer")
+  photographySessionsCreated PhotographySession[] @relation("PhotographySessionAssigner")
+  editingTasksAssigned EditingTask[] @relation("EditingTaskAssignee")
+  editingTasksCreated EditingTask[] @relation("EditingTaskCreator")
+  editingTasksLocked EditingTask[] @relation("EditingTaskLocker")
+  editingTasksReopened EditingTask[] @relation("EditingTaskReopener")
+  editingRevisionsUploaded EditingRevision[] @relation("EditingRevisionUploader")
+  editingReviews EditingReview[]
+  assignmentHistory AssignmentHistory[]
+  chatConversationsCreated ChatConversation[] @relation("ChatConversationCreator")
+  chatMemberships          ChatParticipant[]
+  chatMessages              ChatMessage[]       @relation("ChatMessageSender")
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  @@index([status])
+  @@index([invitedById])
+}
+
+model Role {
+  id          String           @id @default(uuid()) @db.Uuid
+  code        String           @unique
+  name        String
+  description String?
+  isSystem    Boolean          @default(true)
+  isActive    Boolean          @default(true)
+  users       UserRole[]
+  permissions RolePermission[]
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+}
+
+model Permission {
+  id          String           @id @default(uuid()) @db.Uuid
+  code        String           @unique
+  module      String
+  action      String
+  description String?
+  roles       RolePermission[]
+  createdAt   DateTime         @default(now())
+
+  @@index([module])
+}
+
+model UserRole {
+  userId       String   @db.Uuid
+  roleId       String   @db.Uuid
+  assignedById String?  @db.Uuid
+  assignedAt   DateTime @default(now())
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role         Role     @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  assignedBy   User?    @relation("UserRoleAssignedBy", fields: [assignedById], references: [id], onDelete: SetNull)
+
+  @@id([userId, roleId])
+  @@index([roleId])
+  @@index([assignedById])
+}
+
+model RolePermission {
+  roleId       String     @db.Uuid
+  permissionId String     @db.Uuid
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@index([permissionId])
+}
+
+// A Client is a customer record, not necessarily an account.
+// Guest bookings can create a Client without creating a User.
+model Client {
+  id        String       @id @default(uuid()) @db.Uuid
+  userId    String?      @unique @db.Uuid
+  firstName String
+  lastName  String?
+  email     String?
+  phone     String?
+  // In model Client:
+galleryLinks ClientGalleryLink[]
+  status    ClientStatus @default(ACTIVE)
+  notes     String?
+  user      User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
+  bookings  Booking[]
+  photoSelections PhotoSelection[]
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+photoDeliveryLinks PhotoDeliveryLink[]
+  @@index([email])
+  @@index([phone])
+  @@index([lastName, firstName])
+}
+
+model RefreshSession {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @db.Uuid
+  tokenHash  String    @unique
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  ipAddress  String?
+  userAgent  String?
+  createdAt  DateTime  @default(now())
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+  @@index([revokedAt])
+}
+
+model StudioPackage {
+  id                String          @id @default(uuid()) @db.Uuid
+  slug              String          @unique
+  name              String
+  category          String
+  tagline           String
+  shortDescription  String
+  description       String
+  priceKobo         Int
+  paymentPolicy     PackagePaymentPolicy @default(FLEXIBLE)
+  depositPercentage Int             @default(30)
+  allowPayLater     Boolean         @default(true)
+  includedPhotos    Int             @default(0)
+  features          String[]
+  badge             String?
+  imageUrl          String
+  isFeatured        Boolean         @default(false)
+  isActive          Boolean         @default(true)
+  sortOrder         Int             @default(0)
+  bookings          Booking[]
+  couponPackages    CouponPackage[]
+  serviceCategoryId String?                 @db.Uuid
+  serviceCategory   StudioServiceCategory? @relation(fields: [serviceCategoryId], references: [id], onDelete: SetNull)
+
+  discountEnabled   Boolean     @default(false)
+  discountType      DiscountType?
+  discountValue     Int?
+  discountStartsAt  DateTime?
+  discountEndsAt    DateTime?
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+  @@index([category, isActive, sortOrder])
+  @@index([isActive, sortOrder])
+}
+model StudioServiceCategory {
+  id                String          @id @default(uuid()) @db.Uuid
+  name              String
+  slug              String          @unique
+  description       String?
+  imageUrl          String?
+  startingPriceKobo Int?
+  isActive          Boolean         @default(true)
+  sortOrder         Int             @default(0)
+
+  packages          StudioPackage[]
+
+  createdAt         DateTime        @default(now())
+  updatedAt         DateTime        @updatedAt
+
+  @@index([isActive, sortOrder])
+}
+model Booking {
+  id                  String        @id @default(uuid()) @db.Uuid
+  reference           String        @unique
+  clientId            String        @db.Uuid
+  packageId           String?       @db.Uuid
+  couponId            String?       @db.Uuid
+  packageNameSnapshot String
+  packagePriceKobo    Int
+  discountKobo        Int           @default(0)
+  totalKobo           Int
+  couponCodeSnapshot  String?
+  photoUploadIntents PhotoUploadIntent[]
+  // In model Booking:
+clientGalleryLinks ClientGalleryLink[]
+  paymentPlan         BookingPaymentPlan @default(PAY_LATER)
+  paymentStatus       BookingPaymentStatus @default(UNPAID)
+  amountDueNowKobo    Int             @default(0)
+  amountPaidKobo      Int             @default(0)
+  payments            Payment[]
+  photoAssets         PhotoAsset[]
+  photographySessions PhotographySession[]
+  photoSelections    PhotoSelection[]
+  editingTasks        EditingTask[]
+  preferredDate       DateTime?
+  occasion            String
+  photoDeliveryLinks PhotoDeliveryLink[]
+  notes               String?
+status BookingStatus @default(RECEIVED)
+  client              Client        @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  package             StudioPackage? @relation(fields: [packageId], references: [id], onDelete: SetNull)
+  coupon              Coupon?       @relation(fields: [couponId], references: [id], onDelete: SetNull)
+  createdAt           DateTime      @default(now())
+  updatedAt           DateTime      @updatedAt
+  categoryNameSnapshot String?
+packageDiscountKobo  Int      @default(0)
+couponDiscountKobo   Int      @default(0)
+serviceLocation      String?
+
+  @@index([clientId, createdAt])
+  @@index([status, createdAt])
+  @@index([preferredDate])
+}
+
+model Payment {
+  id                String                   @id @default(uuid()) @db.Uuid
+  bookingId         String                   @db.Uuid
+  reference         String                   @unique
+  providerReference String?                  @unique
+  method            PaymentMethod
+  status            PaymentTransactionStatus @default(INITIALIZED)
+  amountKobo        Int
+  currency          String                   @default("NGN")
+  gateway           String?
+  idempotencyKey    String?                  @unique
+  metadata          Json?
+  failureReason     String?
+  paidAt            DateTime?
+  createdAt         DateTime                 @default(now())
+  updatedAt         DateTime                 @updatedAt
+  booking           Booking                  @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+
+  @@index([bookingId, createdAt])
+  @@index([status, createdAt])
+  @@index([method, createdAt])
+}
+
+model Coupon {
+  id                 String          @id @default(uuid()) @db.Uuid
+  code               String          @unique
+  title              String
+  description        String
+  discountType       DiscountType
+  discountValue      Int
+  minimumAmountKobo  Int?
+  maxUses            Int?
+  usedCount          Int             @default(0)
+  startsAt           DateTime
+  endsAt             DateTime
+  isActive           Boolean         @default(false)
+  isPublic           Boolean         @default(false)
+  packageItems       CouponPackage[]
+  bookings           Booking[]
+  createdAt          DateTime        @default(now())
+  updatedAt          DateTime        @updatedAt
+
+  @@index([isActive, startsAt, endsAt])
+}
+
+model CouponPackage {
+  couponId String        @db.Uuid
+  packageId String       @db.Uuid
+  coupon   Coupon        @relation(fields: [couponId], references: [id], onDelete: Cascade)
+  package  StudioPackage @relation(fields: [packageId], references: [id], onDelete: Cascade)
+
+  @@id([couponId, packageId])
+  @@index([packageId])
+}
+
+model SeasonalAnnouncement {
+  id                  String                  @id @default(uuid()) @db.Uuid
+  slug                String                  @unique
+  title               String
+  message             String
+  buttonLabel         String?
+  buttonUrl           String?
+  displayMode         AnnouncementDisplayMode @default(MODAL)
+  theme               String                  @default("warm-gold")
+  imageUrl            String?
+  startsAt            DateTime
+  endsAt              DateTime
+  isActive            Boolean                 @default(false)
+  showOnHomepage      Boolean                 @default(true)
+  showOncePerVisitor  Boolean                 @default(true)
+  celebrationEffectEnabled Boolean            @default(false)
+  priority            Int                     @default(0)
+  createdAt           DateTime                @default(now())
+  updatedAt           DateTime                @updatedAt
+
+  @@index([isActive, showOnHomepage, startsAt, endsAt])
+}
+
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  actorId    String?  @db.Uuid
+  action     String
+  entityType String
+  entityId   String?
+  metadata   Json?
+  ipAddress  String?
+  userAgent  String?
+  createdAt  DateTime @default(now())
+  actor      User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([actorId, createdAt])
+  @@index([entityType, entityId])
+  @@index([action, createdAt])
+}
+
+
+model PhotographySession {
+  id             String                   @id @default(uuid()) @db.Uuid
+  bookingId      String                   @db.Uuid
+  photographerId String                   @db.Uuid
+  assignedById   String                   @db.Uuid
+  scheduledAt    DateTime?
+  location       String?
+  notes          String?
+  durationMinutes Int                      @default(60)
+  status          PhotographySessionStatus @default(SCHEDULED)
+  startedAt       DateTime?
+  completedAt     DateTime?
+  assignedAt             DateTime              @default(now())
+expectedDurationMinutes Int?
+actualDurationSeconds   Int?
+shootCompletedAt        DateTime?
+photoIntakeStatus       PhotoIntakeStatus     @default(NOT_STARTED)
+photoUploadSubmittedAt  DateTime?
+// In model PhotographySession:
+photoUploadIntents PhotoUploadIntent[]
+  booking        Booking                  @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  photographer   User                     @relation("PhotographySessionPhotographer", fields: [photographerId], references: [id], onDelete: Restrict)
+  assignedBy     User                     @relation("PhotographySessionAssigner", fields: [assignedById], references: [id], onDelete: Restrict)
+  photoAssets    PhotoAsset[]
+  
+  createdAt      DateTime                 @default(now())
+  updatedAt      DateTime                 @updatedAt
+  @@index([bookingId, scheduledAt])
+  @@index([photographerId, status, scheduledAt])
+  @@index([status, scheduledAt])
+}
+enum PhotoIntakeStatus {
+  NOT_STARTED
+  UPLOADING
+  SUBMITTED
+}
+
+// Original photographs are stored in private object storage. PostgreSQL stores
+// only file metadata and the private storage key, never the binary image data.
+model PhotoAsset {
+  id               String           @id @default(uuid()) @db.Uuid
+  bookingId        String           @db.Uuid
+  sessionId        String           @db.Uuid
+  uploadedById     String           @db.Uuid
+  originalFileName String
+  storageKey       String           @unique
+  mimeType         String
+  sizeBytes        Int
+  checksumSha256   String?
+  width            Int?
+  height           Int?
+  previewStorageKey   String?            @unique
+previewStatus       PhotoPreviewStatus @default(PENDING)
+previewGeneratedAt  DateTime?
+previewError        String?
+  status           PhotoAssetStatus @default(AVAILABLE)
+  booking          Booking          @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  session          PhotographySession @relation(fields: [sessionId], references: [id], onDelete: Restrict)
+  uploadedBy       User             @relation("PhotoAssetUploader", fields: [uploadedById], references: [id], onDelete: Restrict)
+  editingItems     EditingTaskItem[]
+  selections       PhotoSelection[]
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  @@index([bookingId, status, createdAt])
+  @@index([sessionId, createdAt])
+  @@index([uploadedById, createdAt])
+}
+
+model PhotoSelection {
+  id           String               @id @default(uuid()) @db.Uuid
+  bookingId    String               @db.Uuid
+  clientId     String               @db.Uuid
+  photoAssetId String               @db.Uuid
+  status       PhotoSelectionStatus @default(SELECTED)
+  selectedAt   DateTime             @default(now())
+  booking      Booking              @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  client       Client               @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  photoAsset   PhotoAsset           @relation(fields: [photoAssetId], references: [id], onDelete: Restrict)
+  createdAt    DateTime             @default(now())
+  updatedAt    DateTime             @updatedAt
+
+  @@unique([bookingId, photoAssetId])
+  @@index([bookingId, clientId, status])
+  @@index([photoAssetId, status])
+}
+
+model EditingTask {
+  id             String                  @id @default(uuid()) @db.Uuid
+  bookingId      String                  @db.Uuid
+  assignedToId   String                  @db.Uuid
+  assignedById   String                  @db.Uuid
+  lockedById     String?                 @db.Uuid
+  reopenedById   String?                 @db.Uuid
+  title          String
+  instructions   String?
+  priority       EditingPriority         @default(NORMAL)
+  status         EditingAssignmentStatus @default(ASSIGNED)
+  dueAt          DateTime?
+  assignedAt     DateTime                @default(now())
+  startedAt      DateTime?
+  submittedAt    DateTime?
+  approvedAt     DateTime?
+  lockedAt       DateTime?
+  reopenedAt     DateTime?
+  reopenReason   String?
+  booking        Booking                 @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  assignedTo     User                    @relation("EditingTaskAssignee", fields: [assignedToId], references: [id], onDelete: Restrict)
+  assignedBy     User                    @relation("EditingTaskCreator", fields: [assignedById], references: [id], onDelete: Restrict)
+  lockedBy       User?                   @relation("EditingTaskLocker", fields: [lockedById], references: [id], onDelete: SetNull)
+  reopenedBy     User?                   @relation("EditingTaskReopener", fields: [reopenedById], references: [id], onDelete: SetNull)
+  items          EditingTaskItem[]
+  reviews        EditingReview[]
+  history        AssignmentHistory[]
+  createdAt      DateTime                @default(now())
+  updatedAt      DateTime                @updatedAt
+ expectedDurationMinutes Int?
+actualDurationSeconds   Int?
+
+  @@index([bookingId, createdAt])
+  @@index([assignedToId, status, dueAt])
+  @@index([status, priority, dueAt])
+}
+
+
+model EditingTaskItem {
+  id           String                 @id @default(uuid()) @db.Uuid
+  taskId       String                 @db.Uuid
+  photoAssetId String                 @db.Uuid
+  status       EditingTaskItemStatus  @default(WAITING)
+  task         EditingTask             @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  photoAsset   PhotoAsset              @relation(fields: [photoAssetId], references: [id], onDelete: Restrict)
+  revisions    EditingRevision[]
+  createdAt    DateTime                @default(now())
+  updatedAt    DateTime                @updatedAt
+  reviews EditingReview[]
+
+  @@unique([taskId, photoAssetId])
+  @@index([photoAssetId])
+  @@index([taskId, status])
+}
+
+
+
+model EditingRevision {
+  id               String          @id @default(uuid()) @db.Uuid
+  taskItemId       String          @db.Uuid
+  uploadedById     String          @db.Uuid
+  version          Int
+  originalFileName String
+  storageKey       String          @unique
+  mimeType         String
+  sizeBytes        Int
+  notes            String?
+  isCurrent        Boolean         @default(true)
+  taskItem         EditingTaskItem @relation(fields: [taskItemId], references: [id], onDelete: Cascade)
+  uploadedBy       User            @relation("EditingRevisionUploader", fields: [uploadedById], references: [id], onDelete: Restrict)
+  createdAt        DateTime        @default(now())
+deliveryItems PhotoDeliveryItem[]
+  @@unique([taskItemId, version])
+  @@index([taskItemId, isCurrent])
+  @@index([uploadedById, createdAt])
+}
+
+model EditingReview {
+  id         String                @id @default(uuid()) @db.Uuid
+  taskId     String                @db.Uuid
+  reviewedById String              @db.Uuid
+  decision   EditingReviewDecision
+  notes      String?
+  task       EditingTask           @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  reviewedBy User                  @relation(fields: [reviewedById], references: [id], onDelete: Restrict)
+  createdAt  DateTime              @default(now())
+ taskItemId String?           @db.Uuid
+  taskItem   EditingTaskItem?  @relation(fields: [taskItemId], references: [id], onDelete: SetNull)
+
+  @@index([taskItemId, createdAt])
+
+  @@index([taskId, createdAt])
+  @@index([reviewedById, createdAt])
+}
+model PhotoDeliveryLink {
+  id             String   @id @default(uuid()) @db.Uuid
+  bookingId      String   @db.Uuid
+  clientId       String   @db.Uuid
+  createdById    String   @db.Uuid
+  tokenHash      String   @unique
+  expiresAt      DateTime
+  revokedAt      DateTime?
+  lastAccessedAt DateTime?
+
+  booking   Booking @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  client    Client  @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  createdBy User    @relation("PhotoDeliveryLinkCreator", fields: [createdById], references: [id], onDelete: Restrict)
+
+  items     PhotoDeliveryItem[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([bookingId, createdAt])
+  @@index([clientId, createdAt])
+  @@index([expiresAt, revokedAt])
+}
+
+model PhotoDeliveryItem {
+  id                      String   @id @default(uuid()) @db.Uuid
+  deliveryId              String   @db.Uuid
+  revisionId              String   @db.Uuid
+  fileNameSnapshot        String
+  mimeTypeSnapshot        String
+  sizeBytesSnapshot       Int
+  sortOrder               Int      @default(0)
+  downloadRequests        Int      @default(0)
+  lastDownloadRequestedAt DateTime?
+
+  delivery PhotoDeliveryLink @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+  revision EditingRevision   @relation(fields: [revisionId], references: [id], onDelete: Restrict)
+
+  createdAt DateTime @default(now())
+
+  @@unique([deliveryId, revisionId])
+  @@index([deliveryId, sortOrder])
+  @@index([revisionId])
+}
+model AssignmentHistory {
+  id        String       @id @default(uuid()) @db.Uuid
+  taskId    String       @db.Uuid
+  actorId   String       @db.Uuid
+  action    String
+  metadata  Json?
+  task      EditingTask  @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  actor     User         @relation(fields: [actorId], references: [id], onDelete: Restrict)
+  createdAt DateTime     @default(now())
+
+  @@index([taskId, createdAt])
+  @@index([actorId, createdAt])
+}
+
+
+model ChatConversation {
+  id           String               @id @default(uuid()) @db.Uuid
+  type         ChatConversationType @default(DIRECT)
+  title        String?
+  createdById  String               @db.Uuid
+  lastMessageAt DateTime?
+  createdBy    User                 @relation("ChatConversationCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  participants ChatParticipant[]
+  messages     ChatMessage[]
+  createdAt    DateTime             @default(now())
+  updatedAt    DateTime             @updatedAt
+
+  @@index([lastMessageAt])
+  @@index([createdById, createdAt])
+}
+
+model ChatParticipant {
+  conversationId String           @db.Uuid
+  userId         String           @db.Uuid
+  joinedAt       DateTime         @default(now())
+  lastReadAt     DateTime?
+  isMuted        Boolean          @default(false)
+  conversation   ChatConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user           User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([conversationId, userId])
+  @@index([userId, joinedAt])
+}
+
+model ChatMessage {
+  id             String           @id @default(uuid()) @db.Uuid
+  conversationId String           @db.Uuid
+  senderId       String           @db.Uuid
+  body           String
+  conversation   ChatConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender         User             @relation("ChatMessageSender", fields: [senderId], references: [id], onDelete: Restrict)
+  createdAt      DateTime         @default(now())
+  editedAt       DateTime?
+  deletedAt      DateTime?
+
+  @@index([conversationId, createdAt])
+  @@index([senderId, createdAt])
+}
+// Merge this enum into the enum section of schema.prisma.
+enum SitePageSectionType {
+  HERO
+  INTRO
+  TEXT
+  IMAGE_TEXT
+  CTA
+  SERVICE_GRID
+  PACKAGE_GRID
+  GALLERY
+  TESTIMONIALS
+  FAQ
+  CONTACT
+}
+
+// Merge these models into schema.prisma. No existing model is replaced.
+model SitePage {
+  id              String            @id @default(uuid()) @db.Uuid
+  slug            String            @unique
+  name            String
+  title           String
+  metaTitle       String?
+  metaDescription String?
+  isPublished     Boolean           @default(false)
+  publishedAt     DateTime?
+  sections        SitePageSection[]
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  @@index([isPublished, updatedAt])
+}
+
+model SitePageSection {
+  id          String              @id @default(uuid()) @db.Uuid
+  pageId      String              @db.Uuid
+  key         String
+  type        SitePageSectionType
+  eyebrow     String?
+  heading     String?
+  subheading  String?
+  body        String?
+  imageUrl    String?
+  buttonLabel String?
+  buttonUrl   String?
+  sortOrder   Int                 @default(0)
+  isVisible   Boolean             @default(true)
+  page        SitePage            @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+
+  @@unique([pageId, key])
+  @@index([pageId, isVisible, sortOrder])
+}
+
+
+
+
+// Add one new enum near the existing PhotoAssetStatus / PhotoSelectionStatus enums.
+enum PhotoPreviewStatus {
+  PENDING
+  READY
+  UNSUPPORTED
+  FAILED
+}
+
+
+
+
+
+
+// In model PhotoAsset:
+
+
+// Add this model once, near the existing photo models.
+model ClientGalleryLink {
+  id              String   @id @default(uuid()) @db.Uuid
+  bookingId       String   @db.Uuid
+  clientId        String   @db.Uuid
+  createdById     String   @db.Uuid
+  tokenHash       String   @unique
+  selectionLimit  Int
+  expiresAt       DateTime
+  revokedAt       DateTime?
+  lastAccessedAt  DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  booking   Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  client    Client  @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  createdBy User    @relation("ClientGalleryLinkCreator", fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@index([bookingId, createdAt])
+  @@index([clientId, expiresAt])
+  @@index([expiresAt, revokedAt])
+}
+
+
+// Add these relation fields to the existing models. Do not create duplicate models.
+
+// In model User:
+
+
+// In model Booking:
+
+
+// Add this new model once, after the existing PhotoAsset model (or near the photo models):
+model PhotoUploadIntent {
+  id               String             @id @default(uuid()) @db.Uuid
+  sessionId        String             @db.Uuid
+  bookingId        String             @db.Uuid
+  uploadedById     String             @db.Uuid
+  originalFileName String
+  storageKey       String             @unique // Temporary pending-upload object key.
+  finalStorageKey  String?            @unique // Permanent original key, set after verification.
+  mimeType         String
+  sizeBytes        Int
+  expiresAt        DateTime
+  completedAt      DateTime?
+  session          PhotographySession @relation(fields: [sessionId], references: [id], onDelete: Restrict)
+  booking          Booking            @relation(fields: [bookingId], references: [id], onDelete: Restrict)
+  uploadedBy       User               @relation("PhotoUploadIntentUploader", fields: [uploadedById], references: [id], onDelete: Restrict)
+  createdAt        DateTime           @default(now())
+
+  @@index([sessionId, createdAt])
+  @@index([uploadedById, expiresAt])
+  @@index([bookingId, createdAt])
+}

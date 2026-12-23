@@ -1,0 +1,75 @@
+// Insert this block inside async function main(), after the existing
+// packageDefinitions upsert loop and before the coupon seed.
+// The empty update object is intentional: re-running the seed must not overwrite
+// category images, descriptions, prices or visibility managed by the studio owner.
+const initialCategories = [
+  {
+    slug: 'personal-portraits',
+    name: 'Personal Portraits',
+    description: 'Professional portraits for individuals, milestones and personal branding.',
+    sortOrder: 10,
+  },
+  {
+    slug: 'creative-portraits',
+    name: 'Creative Portraits',
+    description: 'Styled portrait experiences shaped around your personality and creative direction.',
+    sortOrder: 20,
+  },
+  {
+    slug: 'couples-celebrations',
+    name: 'Couples & Celebrations',
+    description: 'Thoughtful photography for couples, engagements and meaningful celebrations.',
+    sortOrder: 30,
+  },
+  {
+    slug: 'events',
+    name: 'Events & Occasions',
+    description: 'Photography coverage for celebrations, ceremonies and special gatherings.',
+    sortOrder: 40,
+  },
+  {
+    slug: 'corporate-brand',
+    name: 'Corporate & Brand Photography',
+    description: 'Professional imagery for teams, businesses, products and campaigns.',
+    sortOrder: 50,
+  },
+  {
+    slug: 'podcast-production',
+    name: 'Podcast Production',
+    description: 'Studio recording and post-production support for audio and video podcasts.',
+    sortOrder: 60,
+  },
+];
+
+const seededCategoryIds = new Map<string, string>();
+for (const category of initialCategories) {
+  const record = await prisma.studioServiceCategory.upsert({
+    where: { slug: category.slug },
+    update: {},
+    create: {
+      ...category,
+      imageUrl: null,
+      startingPriceKobo: null,
+      isActive: true,
+    },
+    select: { id: true },
+  });
+  seededCategoryIds.set(category.slug, record.id);
+}
+
+const legacyPackageCategoryLinks = [
+  { legacyName: 'PERSONAL PORTRAITS', categorySlug: 'personal-portraits' },
+  { legacyName: 'CREATIVE PORTRAITS', categorySlug: 'creative-portraits' },
+  { legacyName: 'COUPLES & CELEBRATIONS', categorySlug: 'couples-celebrations' },
+];
+
+for (const mapping of legacyPackageCategoryLinks) {
+  const serviceCategoryId = seededCategoryIds.get(mapping.categorySlug);
+  if (!serviceCategoryId) continue;
+  await prisma.studioPackage.updateMany({
+    where: { category: mapping.legacyName, serviceCategoryId: null },
+    data: { serviceCategoryId },
+  });
+}
+
+console.log('Seeded initial service categories and linked existing demo packages.');
