@@ -3,7 +3,8 @@ import {
   createPublicBookingController,
   getPublicHomepageController,
 } from './public.controller.js';
-import { getPublicSitePageController } from '../site-content/site-content.controller.ts';
+import { getPublicSitePageController } from '../../modules/site-content/site-content.controller.ts';
+
 
 export const publicRoutes = Router();
 
