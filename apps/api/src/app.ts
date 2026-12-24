@@ -1,6 +1,6 @@
-import express from 'express';
+import express, { type RequestHandler } from 'express';
 import cors from 'cors';
-import helmet from 'helmet';
+
 import cookieParser from 'cookie-parser';
 
 import { env } from './config/env.js';
@@ -28,7 +28,10 @@ import { selectionHandoffRoutes } from './modules/selection-handoff/selection-ha
 import { rawPhotoRemovalRoutes } from './modules/removal/raw-photo-removal.routes.ts';
 import { publicPhotoDeliveryRoutes, staffPhotoDeliveryRoutes } from './modules/photography/photo-delivery/photo-delivery.routes.ts';
 import { publicManualTransferRoutes, staffManualTransferRoutes } from './modules/payments/manual-transfers/manual-transfer.routes.ts';
+import { createRequire } from 'module';
+const require = createRequire(import.meta.url);
 
+const helmetMiddleware = require('helmet') as () => RequestHandler;
 export function createApp() {
   const app = express();
 
@@ -42,7 +45,7 @@ export function createApp() {
   );
 
   // Security
-  app.use(helmet());
+app.use(helmetMiddleware());
 
   // CORS
   app.use(
