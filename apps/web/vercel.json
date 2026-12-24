@@ -3,7 +3,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://YOUR-ACTUAL-API-DOMAIN.vercel.app/api/:path*"
+      "destination": "https://obest-studio-api.vercel.app/api/:path*"
     },
     {
       "source": "/(.*)",
