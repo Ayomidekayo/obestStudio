@@ -1,5 +1,6 @@
 import { AppError } from '../../../common/errors/app-error.js';
-import { createPreviewReadUrl } from '../raw-photos/raw-photos.storage.js';
+import { createPreviewReadUrl } from '../previews/photo-preview.storage.ts';
+
 import {
   createClientGalleryLinkRecord,
   findPublicGallery,
