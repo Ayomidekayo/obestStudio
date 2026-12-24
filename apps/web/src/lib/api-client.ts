@@ -1,11 +1,8 @@
+
 const API_BASE_URL = (
   import.meta.env.VITE_API_BASE_URL ??
   'http://localhost:6001/api/v1'
 ).replace(/\/+$/, '');
-
-interface ApiErrorPayload {
-  message?: string;
-}
 
 export interface AuthDebugRecord {
   timestamp: string;
@@ -23,25 +20,46 @@ export interface AuthDebugRecord {
 
 const AUTH_DEBUG_KEY = 'obest_auth_debug_v1';
 
+// --------------------------------------------------
+// TYPE HELPERS
+// --------------------------------------------------
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
+}
+
+function isJsonContentType(contentType: string): boolean {
+  const normalized = contentType.toLowerCase();
+
+  return (
+    normalized.includes('application/json') ||
+    normalized.includes('+json')
+  );
 }
 
 function isAuthRequest(url: string): boolean {
   return /\/auth\/staff\/(login|me|refresh)(?:[/?]|$)/i.test(url);
 }
 
+// --------------------------------------------------
+// AUTH DIAGNOSTIC STORAGE
+// --------------------------------------------------
+
 export function getAuthDebugRecords(): AuthDebugRecord[] {
   try {
     const stored = sessionStorage.getItem(AUTH_DEBUG_KEY);
 
-    if (!stored) return [];
+    if (!stored) {
+      return [];
+    }
 
     const parsed: unknown = JSON.parse(stored);
 
-    return Array.isArray(parsed)
-      ? (parsed as AuthDebugRecord[])
-      : [];
+    if (!Array.isArray(parsed)) {
+      return [];
+    }
+
+    return parsed as AuthDebugRecord[];
   } catch {
     return [];
   }
@@ -50,13 +68,19 @@ export function getAuthDebugRecords(): AuthDebugRecord[] {
 export function clearAuthDebugRecords(): void {
   try {
     sessionStorage.removeItem(AUTH_DEBUG_KEY);
-  } catch {
-    // Diagnostics storage is optional.
+  } catch (error) {
+    console.warn('[AUTH DIAGNOSTIC] Could not clear diagnostic storage.', error);
   }
 }
 
+// --------------------------------------------------
+// SAVE DIAGNOSTIC RECORD
+// --------------------------------------------------
+
 function saveAuthDebugRecord(record: AuthDebugRecord): void {
-  if (!isAuthRequest(record.url)) return;
+  if (!isAuthRequest(record.url)) {
+    return;
+  }
 
   try {
     const records = getAuthDebugRecords();
@@ -65,25 +89,85 @@ function saveAuthDebugRecord(record: AuthDebugRecord): void {
 
     sessionStorage.setItem(
       AUTH_DEBUG_KEY,
-      JSON.stringify(records.slice(-30))
+      JSON.stringify(records.slice(-50))
     );
-  } catch {
-    // Do not interrupt the API request if storage is unavailable.
+  } catch (error) {
+    console.warn(
+      '[AUTH DIAGNOSTIC] Could not save diagnostic record.',
+      error
+    );
   }
 
-  const logger = record.outcome === 'SUCCESS' ? console.info : console.error;
+  const logger =
+    record.outcome === 'SUCCESS'
+      ? console.info
+      : console.error;
 
-  logger(`[AUTH DIAGNOSTIC] ${record.method} ${record.url}`, record);
+  logger(
+    `[AUTH DIAGNOSTIC] ${record.method} ${record.url}`,
+    record
+  );
 }
+
+// --------------------------------------------------
+// PRODUCTION ROUTING DIAGNOSTIC
+// --------------------------------------------------
+
+function logAuthRouting(
+  method: string,
+  url: string
+): void {
+  if (!isAuthRequest(url)) {
+    return;
+  }
+
+  const pageOrigin =
+    typeof window !== 'undefined'
+      ? window.location.origin
+      : 'unknown';
+
+  let requestOrigin = 'unknown';
+  let resolvedRequestUrl = url;
+  let sameOrigin: boolean | null = null;
+
+  if (pageOrigin !== 'unknown') {
+    try {
+      const parsedUrl = new URL(url, pageOrigin);
+
+      requestOrigin = parsedUrl.origin;
+      resolvedRequestUrl = parsedUrl.toString();
+      sameOrigin = pageOrigin === requestOrigin;
+    } catch (error) {
+      console.error('[AUTH ROUTING] Could not resolve request URL.', error);
+    }
+  }
+
+  console.info('[AUTH PRODUCTION ROUTING]', {
+    timestamp: new Date().toISOString(),
+    method,
+    pageOrigin,
+    apiBaseUrl: API_BASE_URL,
+    requestUrl: resolvedRequestUrl,
+    requestOrigin,
+    sameOrigin,
+  });
+}
+
+// --------------------------------------------------
+// RECORD API RESPONSE
+// --------------------------------------------------
 
 function recordAuthResponse(
   response: Response,
+  requestUrl: string,
   method: string,
   payload: unknown,
   outcome: 'SUCCESS' | 'FAILED',
   message?: string
 ): void {
-  const data = isRecord(payload) ? payload.data : undefined;
+  const data = isRecord(payload)
+    ? payload.data
+    : undefined;
 
   const user =
     isRecord(data) && isRecord(data.user)
@@ -109,41 +193,56 @@ function recordAuthResponse(
 
   saveAuthDebugRecord({
     timestamp: new Date().toISOString(),
-    method,
-    url: response.url,
+    method: method.toUpperCase(),
+    url: response.url || requestUrl,
     status: response.status,
     outcome,
-    contentType: response.headers.get('content-type') ?? '',
-    ...(responseMessage ? { message: responseMessage } : {}),
+    contentType:
+      response.headers.get('content-type') ?? '',
+    ...(responseMessage
+      ? { message: responseMessage }
+      : {}),
     ...(user && typeof user.status === 'string'
       ? { staffStatus: user.status }
       : {}),
     ...(user && typeof user.roleAssigned === 'boolean'
       ? { roleAssigned: user.roleAssigned }
       : {}),
-    ...(permissions ? { permissionCount: permissions.length } : {}),
-    ...(nextStep ? { nextStep } : {}),
+    ...(permissions
+      ? { permissionCount: permissions.length }
+      : {}),
+    ...(nextStep
+      ? { nextStep }
+      : {}),
   });
 }
+
+// --------------------------------------------------
+// RECORD NETWORK FAILURE
+// --------------------------------------------------
 
 function recordNetworkFailure(
   url: string,
   method: string,
   error: unknown
 ): void {
-  if (!isAuthRequest(url)) return;
+  if (!isAuthRequest(url)) {
+    return;
+  }
+
+  const message =
+    error instanceof Error
+      ? error.message
+      : String(error);
 
   saveAuthDebugRecord({
     timestamp: new Date().toISOString(),
-    method,
+    method: method.toUpperCase(),
     url,
     status: 0,
     outcome: 'FAILED',
     contentType: '',
-    message:
-      error instanceof Error
-        ? error.message
-        : String(error),
+    message,
   });
 }
 
@@ -153,16 +252,15 @@ function recordNetworkFailure(
 
 async function parseResponse<T>(
   response: Response,
-  method = 'GET'
+  method = 'GET',
+  requestUrl = response.url
 ): Promise<T> {
   const contentType =
     response.headers.get('content-type') ?? '';
 
   const body = await response.text().catch(() => '');
 
-  const isJson =
-    contentType.toLowerCase().includes('application/json') ||
-    contentType.toLowerCase().includes('+json');
+  const isJson = isJsonContentType(contentType);
 
   let payload: unknown = {};
 
@@ -170,32 +268,38 @@ async function parseResponse<T>(
     try {
       payload = JSON.parse(body);
     } catch {
+      const message = 'The API returned invalid JSON.';
+
       console.error('[API INVALID JSON RESPONSE]', {
-        url: response.url,
+        url: response.url || requestUrl,
         status: response.status,
         contentType,
       });
 
       recordAuthResponse(
         response,
+        requestUrl,
         method,
         {},
         'FAILED',
-        'The API returned invalid JSON.'
+        message
       );
 
-      throw new Error('The API returned invalid JSON.');
+      throw new Error(message);
     }
   }
 
+  // Handle HTTP errors.
   if (!response.ok) {
     const message =
-      isRecord(payload) && typeof payload.message === 'string'
+      isRecord(payload) &&
+      typeof payload.message === 'string'
         ? payload.message
         : `Request failed with status ${response.status}.`;
 
     recordAuthResponse(
       response,
+      requestUrl,
       method,
       payload,
       'FAILED',
@@ -203,8 +307,10 @@ async function parseResponse<T>(
     );
 
     console.error('[API RESPONSE ERROR]', {
-      url: response.url,
+      url: response.url || requestUrl,
+      method,
       status: response.status,
+      statusText: response.statusText,
       message,
       contentType,
     });
@@ -212,26 +318,48 @@ async function parseResponse<T>(
     throw new Error(message);
   }
 
+  // Handle empty successful responses.
   if (response.status === 204) {
+    recordAuthResponse(
+      response,
+      requestUrl,
+      method,
+      {},
+      'SUCCESS'
+    );
+
     return undefined as T;
   }
 
+  // Reject unexpected HTML or plain text responses.
   if (!isJson) {
+    const message =
+      `Expected JSON from the API but received ${
+        contentType || 'an unknown content type'
+      }.`;
+
     recordAuthResponse(
       response,
+      requestUrl,
       method,
       {},
       'FAILED',
-      `Expected JSON but received ${contentType || 'unknown content type'}.`
+      message
     );
 
-    throw new Error(
-      `Expected JSON from the API but received ${contentType || 'an unknown content type'}.`
-    );
+    console.error('[API UNEXPECTED RESPONSE]', {
+      url: response.url || requestUrl,
+      method,
+      status: response.status,
+      contentType,
+    });
+
+    throw new Error(message);
   }
 
   recordAuthResponse(
     response,
+    requestUrl,
     method,
     payload,
     'SUCCESS'
@@ -251,51 +379,61 @@ function refreshSession(): Promise<boolean> {
     refreshInFlight = (async () => {
       const url = `${API_BASE_URL}/auth/staff/refresh`;
 
+      logAuthRouting('POST', url);
+
+      let response: Response;
+
+      // First: send the refresh request.
       try {
-        const response = await fetch(url, {
+        response = await fetch(url, {
           method: 'POST',
           credentials: 'include',
         });
-
-        const contentType =
-          response.headers.get('content-type') ?? '';
-
-        const isJson =
-          contentType.toLowerCase().includes('application/json') ||
-          contentType.toLowerCase().includes('+json');
-
-        if (!response.ok || !isJson) {
-          const message = `Session refresh failed with status ${response.status}.`;
-
-          recordAuthResponse(
-            response,
-            'POST',
-            {},
-            'FAILED',
-            message
-          );
-
-          return false;
-        }
-
-        const payload = await response.clone().json().catch(() => ({}));
-
-        recordAuthResponse(
-          response,
-          'POST',
-          payload,
-          'SUCCESS'
-        );
-
-        return true;
       } catch (error) {
         recordNetworkFailure(url, 'POST', error);
 
+        console.error('[AUTH REFRESH NETWORK ERROR]', {
+          url,
+          error:
+            error instanceof Error
+              ? error.message
+              : String(error),
+        });
+
         return false;
-      } finally {
-        refreshInFlight = null;
       }
-    })();
+
+      // Second: inspect the actual response.
+      try {
+        await parseResponse<unknown>(
+          response,
+          'POST',
+          url
+        );
+
+        console.info('[AUTH REFRESH SUCCESS]', {
+          timestamp: new Date().toISOString(),
+          url,
+          status: response.status,
+        });
+
+        return true;
+      } catch (error) {
+        console.error('[AUTH REFRESH FAILED]', {
+          timestamp: new Date().toISOString(),
+          url,
+          status: response.status,
+          error:
+            error instanceof Error
+              ? error.message
+              : String(error),
+        });
+
+        return false;
+      }
+    })().finally(() => {
+      refreshInFlight = null;
+    });
   }
 
   return refreshInFlight;
@@ -314,6 +452,7 @@ export async function apiRequest<T>(
 
   if (
     init.body &&
+    typeof FormData !== 'undefined' &&
     !(init.body instanceof FormData) &&
     !headers.has('Content-Type')
   ) {
@@ -321,7 +460,10 @@ export async function apiRequest<T>(
   }
 
   const url = `${API_BASE_URL}${path}`;
-  const method = init.method ?? 'GET';
+  const method = (init.method ?? 'GET').toUpperCase();
+
+  // Log the actual domain used for authentication requests.
+  logAuthRouting(method, url);
 
   const requestOptions: RequestInit = {
     ...init,
@@ -331,40 +473,98 @@ export async function apiRequest<T>(
 
   let response: Response;
 
+  // ------------------------------------------------
+  // FIRST REQUEST
+  // ------------------------------------------------
+
   try {
     response = await fetch(url, requestOptions);
   } catch (error) {
     recordNetworkFailure(url, method, error);
 
+    console.error('[API NETWORK ERROR]', {
+      url,
+      method,
+      error:
+        error instanceof Error
+          ? error.message
+          : String(error),
+    });
+
     throw error;
   }
 
-  const isRefreshRequest = path.includes('/auth/staff/refresh');
+  const isRefreshRequest =
+    path.includes('/auth/staff/refresh');
+
+  // ------------------------------------------------
+  // HANDLE AUTHENTICATION FAILURE
+  // ------------------------------------------------
 
   if (
     response.status === 401 &&
     retryAfterRefresh &&
     !isRefreshRequest
   ) {
-    console.warn('[AUTH] Request returned 401. Attempting refresh.', {
+    console.warn('[API AUTH RETRY]', {
+      timestamp: new Date().toISOString(),
       url,
       method,
+      message: 'Request returned 401. Attempting session refresh.',
     });
+
+    // Preserve the original 401 for diagnostics.
+    recordAuthResponse(
+      response.clone(),
+      url,
+      method,
+      {},
+      'FAILED',
+      'Initial request returned 401. Attempting session refresh.'
+    );
 
     const refreshed = await refreshSession();
 
     if (refreshed) {
+      console.info('[API AUTH RETRYING REQUEST]', {
+        url,
+        method,
+      });
+
       try {
         response = await fetch(url, requestOptions);
       } catch (error) {
         recordNetworkFailure(url, method, error);
 
+        console.error('[API RETRY NETWORK ERROR]', {
+          url,
+          method,
+          error:
+            error instanceof Error
+              ? error.message
+              : String(error),
+        });
+
         throw error;
       }
+    } else {
+      console.error('[API AUTH RETRY ABORTED]', {
+        url,
+        method,
+        message: 'Session refresh failed.',
+      });
     }
   }
 
-  return parseResponse<T>(response, method);
+  // ------------------------------------------------
+  // FINAL RESPONSE
+  // ------------------------------------------------
+
+  return parseResponse<T>(
+    response,
+    method,
+    url
+  );
 }
 
 // --------------------------------------------------
