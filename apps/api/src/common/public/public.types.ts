@@ -6,6 +6,14 @@ export type PublicDiscountType = 'PERCENTAGE' | 'FIXED_AMOUNT';
 export type PublicAnnouncementDisplayMode = 'BANNER' | 'MODAL';
 export type PublicBookingPaymentPlan = 'PAY_IN_FULL_NOW' | 'PAY_DEPOSIT_NOW' | 'PAY_LATER';
 export type PublicPackagePaymentPolicy = 'FULL_PAYMENT' | 'DEPOSIT' | 'FLEXIBLE';
+export type PublicBookingPaymentMethod = 'PAYSTACK' | 'BANK_TRANSFER';
+
+export interface PublicBankTransferSnapshot {
+  bankName: string;
+  accountName: string;
+  accountNumber: string;
+  instructions: string | null;
+}
 
 export interface PublicHomepagePackage {
   id: string;
@@ -64,11 +72,18 @@ export interface CreatePublicBookingResponse {
   reference: string;
   status: string;
   totalKobo: number;
+  packageDiscountKobo: number;
+  couponDiscountKobo: number;
   discountKobo: number;
   paymentPlan: PublicBookingPaymentPlan;
+  paymentMethod: PublicBookingPaymentMethod | null;
   paymentStatus: 'UNPAID';
   amountDueNowKobo: number;
   amountRemainingKobo: number;
+  authorizationUrl: string | null;
+  paymentReference: string | null;
+  receiptUploadToken: string | null;
+  bankTransferDetails: PublicBankTransferSnapshot | null;
   message: string;
 }
 
@@ -76,11 +91,20 @@ export interface GuestBookingFinancialSnapshot {
   reference: string;
   packageId: string;
   packageNameSnapshot: string;
+  categoryNameSnapshot: string | null;
   packagePriceKobo: number;
-  couponId: string | null;
-  couponCodeSnapshot: string | null;
+  packageDiscountKobo: number;
+  couponDiscountKobo: number;
   discountKobo: number;
   totalKobo: number;
+  couponId: string | null;
+  couponCodeSnapshot: string | null;
+  couponMaxUses: number | null;
   paymentPlan: PublicBookingPaymentPlan;
   amountDueNowKobo: number;
+  paymentMethod: PublicBookingPaymentMethod | null;
+  paymentReference: string | null;
+  receiptUploadTokenHash: string | null;
+  receiptUploadTokenExpiresAt: Date | null;
+  bankTransferSnapshot: PublicBankTransferSnapshot | null;
 }

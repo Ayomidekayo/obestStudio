@@ -6,14 +6,13 @@
     "apps/*"
   ],
   "scripts": {
-    "dev": "concurrently -k -n API,WEB -c blue,green \"npm run dev --workspace @studio/api\" \"npm run dev --workspace @studio/web\"",
-    "dev:api": "npm run dev --workspace @studio/api",
-    "dev:web": "npm run dev --workspace @studio/web",
-    "build": "npm run build --workspace @studio/api && npm run build --workspace @studio/web",
-    "typecheck": "npm run typecheck --workspace @studio/api && npm run typecheck --workspace @studio/web",
-    "db:generate": "npm run db:generate --workspace @studio/api",
-    "db:migrate": "npm run db:migrate --workspace @studio/api",
-    "db:seed": "npm run db:seed --workspace @studio/api"
+    "dev": "tsx watch src/server.ts",
+    "build": "prisma generate --schema=./prisma/schema.prisma && tsc -p tsconfig.json",
+    "start": "node dist/server.js",
+    "typecheck": "prisma generate --schema=./prisma/schema.prisma && tsc --noEmit -p tsconfig.json",
+    "db:generate": "prisma generate --schema=./prisma/schema.prisma",
+    "db:migrate": "prisma migrate dev",
+    "db:seed": "tsx prisma/seed.ts"
   },
   "devDependencies": {
     "concurrently": "^9.2.1"
@@ -26,5 +25,10 @@
     "react-router-dom": "^7.18.8",
     "socket.io": "^4.8.4",
     "socket.io-client": "^4.8.4"
+  },
+  "allowScripts": {
+    "prisma@7.10.1": true,
+    "@prisma/engines@7.10.1": true,
+    "esbuild@0.28.2": true
   }
 }

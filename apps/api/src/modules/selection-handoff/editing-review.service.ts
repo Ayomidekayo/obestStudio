@@ -256,9 +256,25 @@ export async function approveEditingPhoto(input: {
     throw new AppError('Only submitted editing assignments can be reviewed.', 409);
   }
 
-  const item = task.items.find((candidate) => candidate.id === input.taskItemId);
-  if (!item || item.status !== 'SUBMITTED' || item.revisions.length === 0) {
-    throw new AppError('This photograph is not awaiting review or has no verified current edit.', 409);
+  const item = task.items.find(
+    (candidate) => candidate.id === input.taskItemId,
+  );
+
+  if (!item || item.status !== 'SUBMITTED') {
+    throw new AppError(
+      'This photograph is not awaiting review.',
+      409,
+    );
+  }
+
+  // Validate the current revision once, then use this narrowed value below.
+  const currentRevision = item.revisions[0];
+
+  if (!currentRevision) {
+    throw new AppError(
+      'This photograph has no verified current edit.',
+      409,
+    );
   }
 
   const reviewNotes = input.notes?.trim() || null;
@@ -307,8 +323,8 @@ export async function approveEditingPhoto(input: {
         action: 'PHOTO_APPROVED',
         metadata: {
           taskItemId: input.taskItemId,
-          revisionId: item.revisions[0].id,
-          originalFileName: item.revisions[0].originalFileName,
+          revisionId: currentRevision.id,
+          originalFileName: currentRevision.originalFileName,
           notes: reviewNotes,
         },
       },
@@ -376,7 +392,7 @@ export async function approveEditingPhoto(input: {
         entityId: input.taskItemId,
         metadata: {
           assignmentId: input.assignmentId,
-          revisionId: item.revisions[0].id,
+          revisionId: currentRevision.id,
           assignmentStatus,
           awaitingReviewCount,
           revisionCount,
@@ -442,8 +458,23 @@ export async function requestEditingPhotoRevision(input: {
   }
 
   const item = task.items[0];
-  if (!item || item.status !== 'SUBMITTED' || item.revisions.length === 0) {
-    throw new AppError('This photograph is not awaiting review or has no verified current edit.', 409);
+
+  if (!item || item.status !== 'SUBMITTED') {
+    throw new AppError(
+      'This photograph is not awaiting review.',
+      409,
+    );
+  }
+
+  // Keep the selected current revision in a checked variable so TypeScript
+  // and the runtime both know that the revision exists before the transaction.
+  const currentRevision = item.revisions[0];
+
+  if (!currentRevision) {
+    throw new AppError(
+      'This photograph has no verified current edit.',
+      409,
+    );
   }
 
   return prisma.$transaction(async (tx) => {
@@ -489,8 +520,8 @@ export async function requestEditingPhotoRevision(input: {
         action: 'PHOTO_REVISION_REQUESTED',
         metadata: {
           taskItemId: input.taskItemId,
-          revisionId: item.revisions[0].id,
-          version: item.revisions[0].version,
+          revisionId: currentRevision.id,
+          version: currentRevision.version,
           originalFileName: item.photoAsset.originalFileName,
           notes,
         },

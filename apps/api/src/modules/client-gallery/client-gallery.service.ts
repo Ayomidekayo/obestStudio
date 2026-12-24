@@ -236,7 +236,7 @@ export async function getPublicClientGallery(token: string) {
     originalFileName: photo.originalFileName,
     width: photo.width,
     height: photo.height,
-    previewUrl: photo.previewStorageKey ? await createPreviewReadUrl(photo.previewStorageKey) : null,
+    previewUrl: photo.previewStorageKey ? createPreviewReadUrl(photo.previewStorageKey) : null,
     selected: selectionByPhoto.has(photo.id),
     locked: selectionByPhoto.get(photo.id) === 'ASSIGNED',
   })));

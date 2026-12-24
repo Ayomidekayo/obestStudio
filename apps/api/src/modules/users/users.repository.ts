@@ -40,7 +40,6 @@ function buildWhere(query: StaffDirectoryQuery): Prisma.UserWhereInput {
 
   return { AND: clauses };
 }
-
 export async function listStaffAccounts(query: StaffDirectoryQuery) {
   const where = buildWhere(query);
   const skip = (query.page - 1) * query.pageSize;
@@ -53,8 +52,19 @@ export async function listStaffAccounts(query: StaffDirectoryQuery) {
       skip,
       take: query.pageSize,
     }),
+
     prisma.user.count({ where }),
-    prisma.user.groupBy({ by: ['status'], where, _count: { _all: true } }),
+
+    prisma.user.groupBy({
+      by: ['status'],
+      where,
+      orderBy: {
+        status: 'asc',
+      },
+      _count: {
+        _all: true,
+      },
+    }),
   ]);
 
   const statusCounts = {
@@ -64,7 +74,15 @@ export async function listStaffAccounts(query: StaffDirectoryQuery) {
     DISABLED: 0,
     INVITED: 0,
   };
-  for (const group of statusGroups) statusCounts[group.status] = group._count._all;
+
+  for (const group of statusGroups) {
+    const count = group._count;
+
+    statusCounts[group.status] =
+      typeof count === 'object' && count !== null
+        ? count._all ?? 0
+        : 0;
+  }
 
   return {
     items: items.map((user) => ({
@@ -72,12 +90,14 @@ export async function listStaffAccounts(query: StaffDirectoryQuery) {
       roles: user.roles.map(({ role }) => role),
       isOwner: user.roles.some(({ role }) => role.code === 'OWNER'),
     })),
+
     pagination: {
       page: query.page,
       pageSize: query.pageSize,
       total,
       totalPages: Math.max(1, Math.ceil(total / query.pageSize)),
     },
+
     summary: {
       total,
       active: statusCounts.ACTIVE,

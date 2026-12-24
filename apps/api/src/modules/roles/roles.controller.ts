@@ -42,24 +42,94 @@ export async function listPermissionCatalogController(_req: Request, res: Respon
   } catch (error) { return next(error); }
 }
 
-export async function createRoleController(req: Request, res: Response, next: NextFunction) {
+export async function createRoleController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
   try {
     const body = createRoleSchema.safeParse(req.body);
-    if (!body.success) throw new AppError('Enter valid role details.', 400, body.error.flatten());
-    const data = await createRole(actorId(req), body.data, requestMetadata(req));
-    return res.status(201).json({ success: true, message: 'Custom role created.', data });
-  } catch (error) { return next(error); }
-}
 
-export async function updateRoleController(req: Request, res: Response, next: NextFunction) {
+    if (!body.success) {
+      throw new AppError(
+        'Enter valid role details.',
+        400,
+        body.error.flatten(),
+      );
+    }
+
+    const input = {
+      name: body.data.name,
+      ...(body.data.description !== undefined
+        ? { description: body.data.description }
+        : {}),
+    };
+
+    const data = await createRole(
+      actorId(req),
+      input,
+      requestMetadata(req),
+    );
+
+    return res.status(201).json({
+      success: true,
+      message: 'Custom role created.',
+      data,
+    });
+  } catch (error) {
+    return next(error);
+  }
+}
+export async function updateRoleController(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+) {
   try {
     const params = roleIdParamSchema.safeParse(req.params);
-    if (!params.success) throw new AppError('Invalid role ID.', 400, params.error.flatten());
+
+    if (!params.success) {
+      throw new AppError(
+        'Invalid role ID.',
+        400,
+        params.error.flatten(),
+      );
+    }
+
     const body = updateRoleSchema.safeParse(req.body);
-    if (!body.success) throw new AppError('Enter valid role details.', 400, body.error.flatten());
-    const data = await updateRole(params.data.roleId, actorId(req), body.data, requestMetadata(req));
-    return res.status(200).json({ success: true, message: 'Role details updated.', data });
-  } catch (error) { return next(error); }
+
+    if (!body.success) {
+      throw new AppError(
+        'Enter valid role details.',
+        400,
+        body.error.flatten(),
+      );
+    }
+
+    const input = {
+      ...(body.data.name !== undefined
+        ? { name: body.data.name }
+        : {}),
+      ...(body.data.description !== undefined
+        ? { description: body.data.description }
+        : {}),
+    };
+
+    const data = await updateRole(
+      params.data.roleId,
+      actorId(req),
+      input,
+      requestMetadata(req),
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: 'Role details updated.',
+      data,
+    });
+  } catch (error) {
+    return next(error);
+  }
 }
 
 export async function replaceRolePermissionsController(req: Request, res: Response, next: NextFunction) {

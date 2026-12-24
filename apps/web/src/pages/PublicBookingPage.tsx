@@ -102,15 +102,46 @@ export function PublicBookingPage() {
         ...(preferredDate ? { preferredDate } : {}),
         ...(trimmedNotes ? { notes: trimmedNotes } : {}),
       });
-      if (response.data.authorizationUrl) {
-        window.location.assign(response.data.authorizationUrl);
+
+      // Pay Later is the only immediate success path that should display the
+      // booking confirmation page. An immediate-payment booking must always
+      // continue to its selected payment destination.
+      if (paymentPlan === 'PAY_LATER') {
+        setConfirmation({
+          reference: response.data.reference,
+          message: response.data.message,
+          totalKobo: response.data.totalKobo,
+        });
         return;
       }
-      if (response.data.receiptUploadToken) {
+
+      if (paymentMethod === 'BANK_TRANSFER') {
+        if (!response.data.receiptUploadToken) {
+          setError(
+            response.data.message ||
+              'We could not prepare your bank-transfer instructions. Please contact the studio.',
+          );
+          return;
+        }
+
         navigate(`/booking/transfer#${encodeURIComponent(response.data.receiptUploadToken)}`);
         return;
       }
-      setConfirmation({ reference: response.data.reference, message: response.data.message, totalKobo: response.data.totalKobo });
+
+      if (paymentMethod === 'PAYSTACK') {
+        if (!response.data.authorizationUrl) {
+          setError(
+            response.data.message ||
+              `Paystack checkout could not be opened. Booking reference: ${response.data.reference}`,
+          );
+          return;
+        }
+
+        window.location.assign(response.data.authorizationUrl);
+        return;
+      }
+
+      setError('Please select a valid payment method and try again.');
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'We could not submit your booking. Please try again.');
     } finally { setSubmitting(false); }

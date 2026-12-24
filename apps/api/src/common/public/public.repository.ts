@@ -1,8 +1,25 @@
 import { prisma } from '../../database/prisma.js';
+import type { Prisma } from '../../generated/prisma/client.ts';
 import type {
   CreatePublicBookingInput,
   GuestBookingFinancialSnapshot,
 } from './public.types.js';
+
+/**
+ * Normalize metadata into a Prisma-compatible JSON value.
+ *
+ * This also removes undefined object properties and converts Date
+ * values to ISO strings.
+ */
+function toPrismaJsonValue(value: unknown): Prisma.InputJsonValue {
+  const serialized = JSON.stringify(value);
+
+  if (serialized === undefined) {
+    throw new Error('Payment metadata must be JSON serializable.');
+  }
+
+  return JSON.parse(serialized) as Prisma.InputJsonValue;
+}
 
 export function findActivePackages() {
   return prisma.studioPackage.findMany({
@@ -21,7 +38,11 @@ export function findVisibleCoupons(now: Date) {
     },
     include: {
       packageItems: {
-        include: { package: { select: { slug: true } } },
+        include: {
+          package: {
+            select: { slug: true },
+          },
+        },
       },
     },
     orderBy: { createdAt: 'desc' },
@@ -36,13 +57,19 @@ export function findActiveAnnouncements(now: Date) {
       startsAt: { lte: now },
       endsAt: { gte: now },
     },
-    orderBy: [{ priority: 'desc' }, { createdAt: 'desc' }],
+    orderBy: [
+      { priority: 'desc' },
+      { createdAt: 'desc' },
+    ],
   });
 }
 
 export function findActivePackage(packageId: string) {
   return prisma.studioPackage.findFirst({
-    where: { id: packageId, isActive: true },
+    where: {
+      id: packageId,
+      isActive: true,
+    },
   });
 }
 
@@ -50,7 +77,9 @@ export function findCouponByCode(code: string) {
   return prisma.coupon.findUnique({
     where: { code },
     include: {
-      packageItems: { select: { packageId: true } },
+      packageItems: {
+        select: { packageId: true },
+      },
     },
   });
 }
@@ -92,22 +121,87 @@ export function createGuestBooking(
       });
     }
 
+    // Create payment metadata only when a payment is being initialized.
+    const paymentMetadata = toPrismaJsonValue({
+      bookingReference: bookingData.reference,
+      ...(bookingData.bankTransferSnapshot != null
+        ? {
+            bankTransferSnapshot: bookingData.bankTransferSnapshot,
+          }
+        : {}),
+    });
+
     return transaction.booking.create({
       data: {
+        status: 'RECEIVED',
+
         reference: bookingData.reference,
         clientId: client.id,
         packageId: bookingData.packageId,
         couponId: bookingData.couponId,
+
         packageNameSnapshot: bookingData.packageNameSnapshot,
+        categoryNameSnapshot: bookingData.categoryNameSnapshot,
+
         packagePriceKobo: bookingData.packagePriceKobo,
+        packageDiscountKobo: bookingData.packageDiscountKobo,
+        couponDiscountKobo: bookingData.couponDiscountKobo,
         discountKobo: bookingData.discountKobo,
         totalKobo: bookingData.totalKobo,
+
         couponCodeSnapshot: bookingData.couponCodeSnapshot,
+
         paymentPlan: bookingData.paymentPlan,
         amountDueNowKobo: bookingData.amountDueNowKobo,
-        preferredDate: input.preferredDate ? new Date(input.preferredDate) : null,
+
+        preferredDate: input.preferredDate
+          ? new Date(input.preferredDate)
+          : null,
+
         occasion: input.occasion,
+        serviceLocation: input.serviceLocation || null,
         notes: input.notes ?? null,
+
+        ...(bookingData.paymentReference && bookingData.paymentMethod
+          ? {
+              payments: {
+                create: {
+                  reference: bookingData.paymentReference,
+
+                  providerReference:
+                    bookingData.paymentMethod === 'PAYSTACK'
+                      ? bookingData.paymentReference
+                      : null,
+
+                  method: bookingData.paymentMethod,
+                  status: 'PENDING',
+
+                  amountKobo: bookingData.amountDueNowKobo,
+                  currency: 'NGN',
+                  gateway: bookingData.paymentMethod,
+
+                  ...(bookingData.receiptUploadTokenHash != null
+                    ? {
+                        receiptUploadTokenHash:
+                          bookingData.receiptUploadTokenHash,
+                      }
+                    : {}),
+
+                  ...(bookingData.receiptUploadTokenExpiresAt != null
+                    ? {
+                        receiptUploadTokenExpiresAt:
+                          bookingData.receiptUploadTokenExpiresAt,
+                      }
+                    : {}),
+
+                  metadata: paymentMetadata,
+                },
+              },
+            }
+          : {}),
+      },
+      include: {
+        payments: true,
       },
     });
   });
