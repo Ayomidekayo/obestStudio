@@ -1,7 +1,7 @@
 import type { NextFunction, Request, Response } from 'express';
 import { createPublicBookingSchema } from './public.schema.js';
 import {
-  createPublicBookingRequest,
+  createPublicBooking,
   getPublicHomepage,
 } from './public.service.js';
 
@@ -34,7 +34,7 @@ export async function createPublicBookingController(
       });
     }
 
-    const result = await createPublicBookingRequest(parsed.data);
+    const result = await createPublicBooking(parsed.data);
 
     return res.status(201).json(result);
   } catch (error) {
