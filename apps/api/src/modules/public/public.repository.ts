@@ -53,6 +53,8 @@ export function createGuestBooking(input: CreatePublicBookingInput, bookingData:
       });
     }
 
+    const paymentMethod = bookingData.paymentMethod;
+
     return transaction.booking.create({
       data: {
         status: 'RECEIVED',
@@ -74,17 +76,30 @@ export function createGuestBooking(input: CreatePublicBookingInput, bookingData:
         occasion: input.occasion,
         serviceLocation: input.serviceLocation || null,
         notes: input.notes ?? null,
-        ...(bookingData.paymentReference ? {
+        ...(bookingData.paymentReference && paymentMethod ? {
           payments: {
             create: {
               reference: bookingData.paymentReference,
-              providerReference: bookingData.paymentReference,
-              method: 'PAYSTACK',
+              // A manual-transfer payment has no gateway/provider reference yet.
+              providerReference: paymentMethod === 'PAYSTACK' ? bookingData.paymentReference : null,
+              method: paymentMethod,
               status: 'PENDING',
               amountKobo: bookingData.amountDueNowKobo,
               currency: 'NGN',
-              gateway: 'PAYSTACK',
-              metadata: { bookingReference: bookingData.reference },
+              gateway: paymentMethod === 'PAYSTACK' ? 'PAYSTACK' : 'MANUAL_BANK_TRANSFER',
+              metadata: {
+                bookingReference: bookingData.reference,
+                ...(bookingData.bankTransferSnapshot ? {
+                  bankTransferSnapshot: {
+                    bankName: bookingData.bankTransferSnapshot.bankName,
+                    accountName: bookingData.bankTransferSnapshot.accountName,
+                    accountNumber: bookingData.bankTransferSnapshot.accountNumber,
+                    instructions: bookingData.bankTransferSnapshot.instructions,
+                  },
+                } : {}),
+              },
+              receiptUploadTokenHash: bookingData.receiptUploadTokenHash,
+              receiptUploadTokenExpiresAt: bookingData.receiptUploadTokenExpiresAt,
             },
           },
         } : {}),
@@ -112,8 +127,6 @@ export function markPaymentSuccessful(reference: string, paidAt: Date) {
     });
 
     if (updated.count === 1) {
-      // Atomic increment prevents concurrent successful payments for one booking
-      // from overwriting each other's paid totals.
       const updatedBooking = await transaction.booking.update({
         where: { id: payment.bookingId },
         data: { amountPaidKobo: { increment: payment.amountKobo } },

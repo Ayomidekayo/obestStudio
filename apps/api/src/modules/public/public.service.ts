@@ -2,6 +2,10 @@ import { randomBytes } from 'node:crypto';
 import { env } from '../../config/env.js';
 import { AppError } from '../../common/errors/app-error.js';
 import {
+  buildBankTransferSnapshot,
+  createReceiptUploadAccess,
+} from '../payments/manual-transfers/manual-transfer.service.js';
+import {
   createGuestBooking,
   findActiveAnnouncements,
   findActivePackage,
@@ -83,14 +87,15 @@ async function initializePaystackPayment(input: {
   bookingReference: string;
   packageId: string;
 }) {
-  if (!env.PAYSTACK_SECRET_KEY) {
+  const secretKey = env.PAYSTACK_SECRET_KEY?.trim();
+  if (!secretKey) {
     throw new AppError('Online payment is not configured yet. Please choose Pay Later or contact the studio.', 503);
   }
 
   const response = await fetch('https://api.paystack.co/transaction/initialize', {
     method: 'POST',
     headers: {
-      Authorization: `Bearer ${env.PAYSTACK_SECRET_KEY}`,
+      Authorization: `Bearer ${secretKey}`,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
@@ -150,11 +155,23 @@ export async function createPublicBooking(
     && (!Number.isInteger(packageItem.depositPercentage) || packageItem.depositPercentage < 1 || packageItem.depositPercentage > 99)) {
     throw new AppError('The deposit configuration for this package is invalid. Please contact the studio.', 500);
   }
-  if (input.paymentPlan !== 'PAY_LATER' && !input.email) {
-    throw new AppError('An email address is required for online payment.', 400);
+  // Immediate payments must explicitly choose a supported payment method.
+  // Pay Later does not create a Payment row or require a payment method.
+  const paymentMethod = input.paymentPlan === 'PAY_LATER'
+    ? null
+    : input.paymentMethod ?? null;
+
+  if (input.paymentPlan !== 'PAY_LATER' && !paymentMethod) {
+    throw new AppError('Please select Paystack or Manual Bank Transfer.', 400);
   }
-  if (input.paymentPlan !== 'PAY_LATER' && !env.PAYSTACK_SECRET_KEY) {
-    throw new AppError('Online payment is not configured yet. Please choose Pay Later or contact the studio.', 503);
+
+  // Only Paystack requires a customer email and Paystack credentials.
+  // Manual bank transfer is independent of the Paystack gateway.
+  if (paymentMethod === 'PAYSTACK' && !input.email) {
+    throw new AppError('An email address is required for Paystack checkout.', 400);
+  }
+  if (paymentMethod === 'PAYSTACK' && !env.PAYSTACK_SECRET_KEY?.trim()) {
+    throw new AppError('Paystack is not configured. Please choose Manual Bank Transfer or contact the studio.', 503);
   }
 
   const amountDueNowKobo = input.paymentPlan === 'PAY_IN_FULL_NOW'
@@ -171,8 +188,17 @@ export async function createPublicBooking(
     ? null
     : `OBESTPAY-${randomBytes(12).toString('hex').toUpperCase()}`;
 
-  // Persist the booking and pending payment before contacting Paystack. This prevents
-  // a customer from receiving a valid checkout URL for a booking that was never saved.
+  // Capture bank details at booking time and issue a one-time receipt-upload token.
+  // The raw token is returned once to the browser; only its hash is persisted.
+  const bankTransferDetails = paymentMethod === 'BANK_TRANSFER'
+    ? await buildBankTransferSnapshot()
+    : null;
+  const receiptUploadAccess = paymentMethod === 'BANK_TRANSFER'
+    ? createReceiptUploadAccess()
+    : null;
+
+  // Persist the booking and its method-specific pending payment before starting
+  // Paystack. Manual transfer never contacts the Paystack API.
   const bookingData: GuestBookingFinancialSnapshot = {
     reference: bookingReference,
     packageId: packageItem.id,
@@ -189,13 +215,17 @@ export async function createPublicBooking(
     paymentPlan: input.paymentPlan,
     amountDueNowKobo,
     paymentReference,
+    paymentMethod,
+    receiptUploadTokenHash: receiptUploadAccess?.tokenHash ?? null,
+    receiptUploadTokenExpiresAt: receiptUploadAccess?.expiresAt ?? null,
+    bankTransferSnapshot: bankTransferDetails,
   };
 
   const booking = await createGuestBooking(input, bookingData);
   let authorizationUrl: string | null = null;
   let checkoutMessage: string | null = null;
 
-  if (paymentReference && input.email) {
+  if (paymentMethod === 'PAYSTACK' && paymentReference && input.email) {
     try {
       authorizationUrl = await initializePaystackPayment({
         email: input.email,
@@ -205,7 +235,24 @@ export async function createPublicBooking(
         packageId: packageItem.id,
       });
     } catch (error) {
-      const reason = error instanceof Error ? error.message : 'Paystack checkout could not be started.';
+      const reason = error instanceof Error
+        ? error.message
+        : 'Paystack checkout could not be started.';
+
+      // This error is handled here, so it will not reach the controller's catch block.
+      // Log it here to expose the actual Paystack initialization failure in the API terminal.
+      console.error('[PAYSTACK INITIALIZATION FAILED]', {
+        bookingReference: booking.reference,
+        paymentReference,
+        paymentMethod: input.paymentMethod ?? null,
+        paymentPlan: input.paymentPlan,
+        amountKobo: amountDueNowKobo,
+        emailProvided: Boolean(input.email),
+        errorName: error instanceof Error ? error.name : 'UnknownError',
+        errorMessage: reason,
+        errorStack: error instanceof Error ? error.stack : undefined,
+      });
+
       await markPaymentFailed(paymentReference, reason);
       checkoutMessage = `Your booking (${booking.reference}) has been received, but secure checkout could not be opened. Please contact the studio and quote this reference. No payment has been recorded.`;
     }
@@ -220,21 +267,27 @@ export async function createPublicBooking(
     couponDiscountKobo,
     discountKobo,
     paymentPlan: booking.paymentPlan,
+    paymentMethod,
     paymentStatus: 'UNPAID',
     amountDueNowKobo: booking.amountDueNowKobo,
     amountRemainingKobo: booking.totalKobo,
     authorizationUrl,
     paymentReference,
+    receiptUploadToken: receiptUploadAccess?.token ?? null,
+    bankTransferDetails,
     message: checkoutMessage ?? (input.paymentPlan === 'PAY_LATER'
       ? 'Your booking has been received successfully. The studio will follow up with you about the session arrangements and payment.'
-      : authorizationUrl
-        ? 'Your booking has been received. Continue to secure Paystack checkout to complete your selected payment.'
-        : 'Your booking has been received. Please contact the studio to arrange payment.'),
+      : paymentMethod === 'BANK_TRANSFER'
+        ? 'Your booking has been received. Continue to the bank-transfer page to view the account details and upload your payment receipt.'
+        : authorizationUrl
+          ? 'Your booking has been received. Continue to secure Paystack checkout to complete your selected payment.'
+          : 'Your booking has been received. Please contact the studio to arrange payment.'),
   };
 }
 
 export async function verifyPaystackPayment(reference: string) {
-  if (!env.PAYSTACK_SECRET_KEY) throw new AppError('Online payment verification is not configured.', 503);
+  const secretKey = env.PAYSTACK_SECRET_KEY?.trim();
+  if (!secretKey) throw new AppError('Online payment verification is not configured.', 503);
   if (!/^[A-Za-z0-9=\-]{8,100}$/.test(reference)) throw new AppError('Invalid payment reference.', 400);
 
   const payment = await findPaymentByReference(reference);
@@ -244,7 +297,7 @@ export async function verifyPaystackPayment(reference: string) {
   }
 
   const response = await fetch(`https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`, {
-    headers: { Authorization: `Bearer ${env.PAYSTACK_SECRET_KEY}` },
+    headers: { Authorization: `Bearer ${secretKey}` },
   });
   const payload = await response.json().catch(() => null) as {
     status?: boolean;

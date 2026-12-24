@@ -15,8 +15,9 @@ export const createPublicBookingSchema = z.object({
   email: optionalEmailSchema,
   phone: z.string().trim().min(7).max(30),
   packageId: z.string().uuid(),
-  
   paymentPlan: bookingPaymentPlanSchema,
+  // Optional at the field level because Pay Later does not create a Payment row.
+  // superRefine below requires it for both immediate-payment plans.
   paymentMethod: z.enum(['PAYSTACK', 'BANK_TRANSFER']).optional(),
   preferredDate: z.string().optional().refine(
     (value) => value === undefined || !Number.isNaN(Date.parse(value)),
@@ -27,15 +28,21 @@ export const createPublicBookingSchema = z.object({
   notes: z.string().trim().max(2000).optional(),
   termsAccepted: z.literal(true, { error: 'Please confirm that you agree to the booking terms.' }),
 }).strict().superRefine((value, context) => {
-  // Paystack requires an email address for transaction initialization.
-  // Manual bank transfer does not require an email address.
-  const requiresEmail =
-    value.paymentPlan !== 'PAY_LATER' &&
-    value.paymentMethod !== 'BANK_TRANSFER';
-
-  if (requiresEmail && !value.email) {
+  if (value.paymentPlan !== 'PAY_LATER' && !value.paymentMethod) {
     context.addIssue({
-      code: 'custom',
+      code: z.ZodIssueCode.custom,
+      path: ['paymentMethod'],
+      message: 'Choose Paystack or Manual Bank Transfer.',
+    });
+  }
+
+  if (
+    value.paymentPlan !== 'PAY_LATER' &&
+    value.paymentMethod === 'PAYSTACK' &&
+    !value.email
+  ) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
       path: ['email'],
       message: 'An email address is required for Paystack checkout.',
     });

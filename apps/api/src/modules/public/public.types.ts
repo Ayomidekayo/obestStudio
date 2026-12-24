@@ -4,8 +4,15 @@ export type { CreatePublicBookingInput };
 export type PublicDiscountType = 'PERCENTAGE' | 'FIXED_AMOUNT';
 export type PublicAnnouncementDisplayMode = 'BANNER' | 'MODAL';
 export type PublicBookingPaymentPlan = 'PAY_IN_FULL_NOW' | 'PAY_DEPOSIT_NOW' | 'PAY_LATER';
+export type PublicBookingPaymentMethod = 'PAYSTACK' | 'BANK_TRANSFER';
 export type PublicPackagePaymentPolicy = 'FULL_PAYMENT' | 'DEPOSIT' | 'FLEXIBLE';
 
+export interface PublicBankTransferDetails {
+  bankName: string;
+  accountName: string;
+  accountNumber: string;
+  instructions: string | null;
+}
 
 export interface PublicHomepagePackage {
   id: string;
@@ -68,13 +75,15 @@ export interface CreatePublicBookingResponse {
   couponDiscountKobo: number;
   discountKobo: number;
   paymentPlan: PublicBookingPaymentPlan;
+  paymentMethod: PublicBookingPaymentMethod | null;
   paymentStatus: 'UNPAID';
   amountDueNowKobo: number;
   amountRemainingKobo: number;
   authorizationUrl: string | null;
   paymentReference: string | null;
+  receiptUploadToken: string | null;
+  bankTransferDetails: PublicBankTransferDetails | null;
   message: string;
-  
 }
 
 export interface GuestBookingFinancialSnapshot {
@@ -93,4 +102,8 @@ export interface GuestBookingFinancialSnapshot {
   paymentPlan: PublicBookingPaymentPlan;
   amountDueNowKobo: number;
   paymentReference: string | null;
+  paymentMethod: PublicBookingPaymentMethod | null;
+  receiptUploadTokenHash: string | null;
+  receiptUploadTokenExpiresAt: Date | null;
+  bankTransferSnapshot: PublicBankTransferDetails | null;
 }
