@@ -9,8 +9,11 @@ export function StaffSignInPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState(params.get('registered') === '1' ? 'Your registration has been received. Sign in to check your approval status.' : '');
+  const [error, setError] = useState(''); 
+const notice =
+  params.get('registered') === '1'
+    ? 'Your registration has been received. Sign in to check your approval status.'
+    : '';
   const [ownerSetupAvailable, setOwnerSetupAvailable] = useState(false);
 
   useEffect(() => {
