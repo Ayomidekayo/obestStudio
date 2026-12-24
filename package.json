@@ -6,13 +6,17 @@
     "apps/*"
   ],
   "scripts": {
-    "dev": "tsx watch src/server.ts",
-    "build": "prisma generate --schema=./prisma/schema.prisma && tsc -p tsconfig.json",
-    "start": "node dist/server.js",
-    "typecheck": "prisma generate --schema=./prisma/schema.prisma && tsc --noEmit -p tsconfig.json",
-    "db:generate": "prisma generate --schema=./prisma/schema.prisma",
-    "db:migrate": "prisma migrate dev",
-    "db:seed": "tsx prisma/seed.ts"
+    "dev": "concurrently -k -n API,WEB -c blue,green \"npm run dev:api\" \"npm run dev:web\"",
+    "dev:api": "npm run dev --workspace=@studio/api",
+    "dev:web": "npm run dev --workspace=@studio/web",
+
+    "build": "npm run build --workspace=@studio/api",
+    "start": "npm run start --workspace=@studio/api",
+    "typecheck": "npm run typecheck --workspace=@studio/api",
+
+    "db:generate": "npm run db:generate --workspace=@studio/api",
+    "db:migrate": "npm run db:migrate --workspace=@studio/api",
+    "db:seed": "npm run db:seed --workspace=@studio/api"
   },
   "devDependencies": {
     "concurrently": "^9.2.1"
