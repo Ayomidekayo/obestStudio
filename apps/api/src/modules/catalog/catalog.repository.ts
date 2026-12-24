@@ -87,6 +87,7 @@ export function findPackageBySlug(slug: string) {
 
 export function createPackage(data: PackageInput & { slug: string; category: string }) {
   const {
+    serviceCategoryId,
     discountStartsAt,
     discountEndsAt,
     badge,
@@ -96,23 +97,33 @@ export function createPackage(data: PackageInput & { slug: string; category: str
     ...requiredFields
   } = data;
 
-  return prisma.studioPackage.create({
-    data: {
-      ...requiredFields,
-      badge: badge ?? null,
-      durationMinutes: durationMinutes ?? null,
-      discountStartsAt: discountStartsAt ? new Date(discountStartsAt) : null,
-      discountEndsAt: discountEndsAt ? new Date(discountEndsAt) : null,
-      discountType: data.discountEnabled ? discountType ?? null : null,
-      discountValue: data.discountEnabled ? discountValue ?? null : null,
-      discountEnabled: data.discountEnabled,
+  const createData: Prisma.StudioPackageCreateInput = {
+    ...requiredFields,
+    serviceCategory: {
+      connect: { id: serviceCategoryId },
     },
-    include: { serviceCategory: { select: { id: true, name: true, slug: true } } },
+    badge: badge ?? null,
+    ...(durationMinutes != null ? { durationMinutes } : {}),
+    discountStartsAt: discountStartsAt ? new Date(discountStartsAt) : null,
+    discountEndsAt: discountEndsAt ? new Date(discountEndsAt) : null,
+    discountType: data.discountEnabled ? discountType ?? null : null,
+    discountValue: data.discountEnabled ? discountValue ?? null : null,
+    discountEnabled: data.discountEnabled,
+  };
+
+  return prisma.studioPackage.create({
+    data: createData,
+    include: {
+      serviceCategory: {
+        select: { id: true, name: true, slug: true },
+      },
+    },
   });
 }
 
 export function updatePackage(id: string, data: PackageInput & { category: string }) {
   const {
+    serviceCategoryId,
     discountStartsAt,
     discountEndsAt,
     badge,
@@ -122,19 +133,40 @@ export function updatePackage(id: string, data: PackageInput & { category: strin
     ...requiredFields
   } = data;
 
+  const updateData: Prisma.StudioPackageUpdateInput = {
+    ...requiredFields,
+    serviceCategory: {
+      connect: { id: serviceCategoryId },
+    },
+    ...(badge !== undefined ? { badge } : {}),
+    ...(durationMinutes != null ? { durationMinutes } : {}),
+    ...(discountStartsAt !== undefined
+      ? {
+          discountStartsAt: discountStartsAt
+            ? new Date(discountStartsAt)
+            : null,
+        }
+      : {}),
+    ...(discountEndsAt !== undefined
+      ? {
+          discountEndsAt: discountEndsAt
+            ? new Date(discountEndsAt)
+            : null,
+        }
+      : {}),
+    discountType: data.discountEnabled ? discountType ?? null : null,
+    discountValue: data.discountEnabled ? discountValue ?? null : null,
+    discountEnabled: data.discountEnabled,
+  };
+
   return prisma.studioPackage.update({
     where: { id },
-    data: {
-      ...requiredFields,
-      ...(badge !== undefined ? { badge } : {}),
-      ...(durationMinutes !== undefined ? { durationMinutes } : {}),
-      ...(discountStartsAt !== undefined ? { discountStartsAt: discountStartsAt ? new Date(discountStartsAt) : null } : {}),
-      ...(discountEndsAt !== undefined ? { discountEndsAt: discountEndsAt ? new Date(discountEndsAt) : null } : {}),
-      discountType: data.discountEnabled ? discountType ?? null : null,
-      discountValue: data.discountEnabled ? discountValue ?? null : null,
-      discountEnabled: data.discountEnabled,
+    data: updateData,
+    include: {
+      serviceCategory: {
+        select: { id: true, name: true, slug: true },
+      },
     },
-    include: { serviceCategory: { select: { id: true, name: true, slug: true } } },
   });
 }
 

@@ -27,6 +27,9 @@ import { StaffEditingTasksPage } from './pages/StaffEditingTasksPage';
 import { StaffEditingReviewPage } from './pages/StaffEditingReviewPage';
 import { StaffPhotoDeliveriesPage } from './pages/StaffPhotoDeliveriesPage';
 import { ClientPhotoDeliveryPage } from './pages/ClientPhotoDeliveryPage';
+import { StaffManualTransfersPage } from './pages/StaffManualTransfersPage';
+import { StaffBankTransferSettingsPage } from './pages/StaffBankTransferSettingsPage';
+import { ClientManualTransferPage } from './pages/ClientManualTransferPage';
 import { StaffWorkspaceShell } from './components/StaffWorkspaceShell';
 
 function ApplicationRoutes() {
@@ -64,12 +67,19 @@ function ApplicationRoutes() {
         <Route path="editing" element={<StaffEditingTasksPage />} />
 <Route path="deliveries" element={<StaffPhotoDeliveriesPage />} />
 
+<Route path="payments/transfers" element={<StaffManualTransfersPage />} />
+<Route path="payment-settings/bank-transfer" element={<StaffBankTransferSettingsPage />} />
+
 
 <Route path="editing-review" element={<StaffEditingReviewPage />} />
       </Route>
 <Route path="/gallery/:token" element={<ClientPhotoGalleryPage />} />
 // Outside the authenticated /staff route group:
 <Route path="/delivery/:token" element={<ClientPhotoDeliveryPage />} />
+
+
+<Route path="/booking/transfer" element={<ClientManualTransferPage />} />
+
       {/* Unknown public URLs return to the homepage. */}
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

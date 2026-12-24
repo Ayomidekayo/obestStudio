@@ -27,6 +27,7 @@ import { publicClientGalleryRoutes, staffClientGalleryRoutes } from './modules/c
 import { selectionHandoffRoutes } from './modules/selection-handoff/selection-handoff.routes.ts';
 import { rawPhotoRemovalRoutes } from './modules/removal/raw-photo-removal.routes.ts';
 import { publicPhotoDeliveryRoutes, staffPhotoDeliveryRoutes } from './modules/photography/photo-delivery/photo-delivery.routes.ts';
+import { publicManualTransferRoutes, staffManualTransferRoutes } from './modules/payments/manual-transfers/manual-transfer.routes.ts';
 
 export function createApp() {
   const app = express();
@@ -122,7 +123,8 @@ app.use(`${apiPrefix}/photography`, selectionHandoffRoutes);
 app.use(`${apiPrefix}/photography`, rawPhotoRemovalRoutes);
 app.use(`${apiPrefix}/photography`, staffPhotoDeliveryRoutes);
 app.use(`${apiPrefix}/photo-deliveries`, publicPhotoDeliveryRoutes);
-
+app.use(`${apiPrefix}/public/manual-transfers`, publicManualTransferRoutes);
+app.use(`${apiPrefix}/payments/manual-transfers`, staffManualTransferRoutes);
   // Error handling
   app.use(notFoundMiddleware);
   app.use(errorMiddleware);

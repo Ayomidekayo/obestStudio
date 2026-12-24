@@ -81,6 +81,13 @@ enum PaymentTransactionStatus {
   REFUNDED
 }
 
+enum PaymentReceiptStatus {
+  UPLOADING
+  SUBMITTED
+  APPROVED
+  REJECTED
+}
+
 enum AnnouncementDisplayMode {
   BANNER
   MODAL
@@ -151,14 +158,16 @@ model User {
   invitedBy       User?           @relation("UserInvitations", fields: [invitedById], references: [id], onDelete: SetNull)
   invitees        User[]          @relation("UserInvitations")
   roles           UserRole[]
+  
   photoDeliveryLinksCreated PhotoDeliveryLink[] @relation("PhotoDeliveryLinkCreator")
   photoUploadIntents PhotoUploadIntent[] @relation("PhotoUploadIntentUploader")
-// In model User:
-galleryLinksCreated ClientGalleryLink[] @relation("ClientGalleryLinkCreator")
+  galleryLinksCreated ClientGalleryLink[] @relation("ClientGalleryLinkCreator")
   sessions        RefreshSession[]
   clientProfile   Client?
   assignedRoles   UserRole[]      @relation("UserRoleAssignedBy")
   auditLogs       AuditLog[]
+  studioPaymentSettingsUpdated StudioPaymentSettings[] @relation("StudioPaymentSettingsUpdatedBy")
+  paymentReceiptsReviewed PaymentReceipt[] @relation("PaymentReceiptReviewedBy")
   uploadedPhotoAssets PhotoAsset[] @relation("PhotoAssetUploader")
   photographySessionsAssigned PhotographySession[] @relation("PhotographySessionPhotographer")
   photographySessionsCreated PhotographySession[] @relation("PhotographySessionAssigner")
@@ -174,7 +183,7 @@ galleryLinksCreated ClientGalleryLink[] @relation("ClientGalleryLinkCreator")
   chatMessages              ChatMessage[]       @relation("ChatMessageSender")
   createdAt       DateTime        @default(now())
   updatedAt       DateTime        @updatedAt
-
+  studioPaymentSettingsLocked StudioPaymentSettings[] @relation("StudioPaymentSettingsLockedBy")
   @@index([status])
   @@index([invitedById])
 }
@@ -280,6 +289,7 @@ model StudioPackage {
   depositPercentage Int             @default(30)
   allowPayLater     Boolean         @default(true)
   includedPhotos    Int             @default(0)
+  durationMinutes   Int             @default(60)
   features          String[]
   badge             String?
   imageUrl          String
@@ -332,7 +342,7 @@ model Booking {
   photoUploadIntents PhotoUploadIntent[]
   // In model Booking:
 clientGalleryLinks ClientGalleryLink[]
-  paymentPlan         BookingPaymentPlan @default(PAY_LATER)
+  paymentPlan         BookingPaymentPlan @default(PAY_IN_FULL_NOW)
   paymentStatus       BookingPaymentStatus @default(UNPAID)
   amountDueNowKobo    Int             @default(0)
   amountPaidKobo      Int             @default(0)
@@ -373,8 +383,11 @@ model Payment {
   gateway           String?
   idempotencyKey    String?                  @unique
   metadata          Json?
+  receiptUploadTokenHash String? @unique
+  receiptUploadTokenExpiresAt DateTime?
   failureReason     String?
   paidAt            DateTime?
+  receipts          PaymentReceipt[]
   createdAt         DateTime                 @default(now())
   updatedAt         DateTime                 @updatedAt
   booking           Booking                  @relation(fields: [bookingId], references: [id], onDelete: Restrict)
@@ -382,6 +395,55 @@ model Payment {
   @@index([bookingId, createdAt])
   @@index([status, createdAt])
   @@index([method, createdAt])
+}
+
+
+model StudioPaymentSettings {
+  id            String   @id
+  bankName      String
+  accountName   String
+  accountNumber String
+  instructions  String?
+  enabled       Boolean  @default(false)
+
+  // Owner-controlled settings lock
+  isLocked      Boolean  @default(false)
+  lockedAt      DateTime?
+  lockedById    String?  @db.Uuid
+  lockedBy      User?    @relation("StudioPaymentSettingsLockedBy", fields: [lockedById], references: [id], onDelete: SetNull)
+
+  updatedById   String?  @db.Uuid
+  updatedBy     User?    @relation("StudioPaymentSettingsUpdatedBy", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([updatedById])
+  @@index([lockedById])
+}
+model PaymentReceipt {
+  id                String              @id @default(uuid()) @db.Uuid
+  paymentId         String              @db.Uuid
+  storageKey        String              @unique
+  originalFileName  String
+  mimeType          String
+  sizeBytes         Int
+  status            PaymentReceiptStatus @default(UPLOADING)
+  transferReference String?
+  transferDate      DateTime?
+  transferAmountKobo Int?
+  customerNote      String?
+  rejectionReason   String?
+  reviewedById      String?             @db.Uuid
+  reviewedAt        DateTime?
+  payment            Payment             @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  reviewedBy         User?               @relation("PaymentReceiptReviewedBy", fields: [reviewedById], references: [id], onDelete: SetNull)
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+
+  @@index([paymentId, createdAt])
+  @@index([status, createdAt])
+  @@index([reviewedById, reviewedAt])
 }
 
 model Coupon {

@@ -84,20 +84,6 @@ const workspaceNav: WorkspaceNavItem[] = [
     icon: 'clipboard-list',
   },
   {
-    to: '/staff/editing-review',
-    label: 'Editing Review',
-    description: 'Review submitted edits and request changes',
-    permission: 'photos.approve',
-    icon: 'user-check',
-  },
-  {
-    to: '/staff/deliveries',
-    label: 'Final delivery',
-    description: 'Prepare approved photographs for customers',
-    permission: 'photos.approve',
-    icon: 'clipboard-list',
-  },
-  {
     to: '/staff/galleries',
     label: 'Client galleries',
     description: 'Share proof photos for selection',
@@ -117,6 +103,20 @@ const workspaceNav: WorkspaceNavItem[] = [
     description: 'Update pages and public website content',
     permission: 'website.content.manage',
     icon: 'file-text',
+  },
+  {
+    to: '/staff/payments/transfers',
+    label: 'Transfer receipts',
+    description: 'Verify customer bank transfers',
+    permission: 'payments.read',
+    icon: 'file-text',
+  },
+  {
+    to: '/staff/payment-settings/bank-transfer',
+    label: 'Bank-transfer settings',
+    description: 'Manage customer bank details',
+    permission: 'settings.manage',
+    icon: 'shield-check',
   },
   {
     to: '/staff/bookings',
@@ -168,10 +168,10 @@ function permissionForPath(pathname: string): string {
   if (pathname.startsWith('/staff/roles')) return 'roles.read';
   if (pathname.startsWith('/staff/chat')) return 'chat.read';
   if (pathname.startsWith('/staff/content')) return 'website.content.manage';
-  if (pathname.startsWith('/staff/editing-review')) return 'photos.approve';
-  if (pathname.startsWith('/staff/deliveries')) return 'photos.approve';
   if (pathname.startsWith('/staff/editing')) return 'photos.edit.read';
   if (pathname.startsWith('/staff/catalog')) return 'services.manage';
+  if (pathname.startsWith('/staff/payments/transfers')) return 'payments.read';
+  if (pathname.startsWith('/staff/payment-settings')) return 'settings.manage';
   if (pathname.startsWith('/staff/bookings')) return 'bookings.read';
   if (pathname.startsWith('/staff/photography/incoming')) return 'sessions.manage';
   if (pathname.startsWith('/staff/photography')) return 'sessions.read';
@@ -319,8 +319,6 @@ export function StaffWorkspaceShell() {
   // content managers see Website Content.
   const mobilePriority = [
     'Overview',
-    'Editing Review',
-    'Final delivery',
     'My Editing Tasks',
     'Photography schedule',
     'Website content',
@@ -360,12 +358,8 @@ export function StaffWorkspaceShell() {
                     ? 'Team'
                     : item.label === 'Team chat'
                       ? 'Chat'
-                      : item.label === 'Editing Review'
-                        ? 'Review'
-                        : item.label === 'Final delivery'
-                        ? 'Delivery'
-                        : item.label === 'My Editing Tasks'
-                          ? 'Editing'
+                      : item.label === 'My Editing Tasks'
+                        ? 'Editing'
                         : item.label === 'Photography schedule'
                           ? 'Shoots'
                           : item.label === 'Website content'

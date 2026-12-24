@@ -15,7 +15,9 @@ export const createPublicBookingSchema = z.object({
   email: optionalEmailSchema,
   phone: z.string().trim().min(7).max(30),
   packageId: z.string().uuid(),
+  
   paymentPlan: bookingPaymentPlanSchema,
+  paymentMethod: z.enum(['PAYSTACK', 'BANK_TRANSFER']).optional(),
   preferredDate: z.string().optional().refine(
     (value) => value === undefined || !Number.isNaN(Date.parse(value)),
     'Enter a valid preferred date.',
@@ -25,8 +27,18 @@ export const createPublicBookingSchema = z.object({
   notes: z.string().trim().max(2000).optional(),
   termsAccepted: z.literal(true, { error: 'Please confirm that you agree to the booking terms.' }),
 }).strict().superRefine((value, context) => {
-  if (value.paymentPlan !== 'PAY_LATER' && !value.email) {
-    context.addIssue({ code: 'custom', path: ['email'], message: 'An email address is required for online payment.' });
+  // Paystack requires an email address for transaction initialization.
+  // Manual bank transfer does not require an email address.
+  const requiresEmail =
+    value.paymentPlan !== 'PAY_LATER' &&
+    value.paymentMethod !== 'BANK_TRANSFER';
+
+  if (requiresEmail && !value.email) {
+    context.addIssue({
+      code: 'custom',
+      path: ['email'],
+      message: 'An email address is required for Paystack checkout.',
+    });
   }
 });
 

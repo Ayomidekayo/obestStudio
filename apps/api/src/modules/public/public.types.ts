@@ -6,6 +6,7 @@ export type PublicAnnouncementDisplayMode = 'BANNER' | 'MODAL';
 export type PublicBookingPaymentPlan = 'PAY_IN_FULL_NOW' | 'PAY_DEPOSIT_NOW' | 'PAY_LATER';
 export type PublicPackagePaymentPolicy = 'FULL_PAYMENT' | 'DEPOSIT' | 'FLEXIBLE';
 
+
 export interface PublicHomepagePackage {
   id: string;
   slug: string;
@@ -73,6 +74,7 @@ export interface CreatePublicBookingResponse {
   authorizationUrl: string | null;
   paymentReference: string | null;
   message: string;
+  
 }
 
 export interface GuestBookingFinancialSnapshot {

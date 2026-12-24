@@ -57,9 +57,12 @@ const permissionDefinitions = [
   ['packages.manage', 'packages', 'manage', 'Create and manage packages.'],
   ['coupons.manage', 'coupons', 'manage', 'Create and manage coupons.'],
   ['announcements.manage', 'announcements', 'manage', 'Schedule homepage announcements and seasonal greetings.'],
-  ['payments.read', 'payments', 'read', 'View payment records.'],
+  ['payments.read', 'payments', 'read', 'View payment records and payment activity.'],
   ['payments.record_manual', 'payments', 'record_manual', 'Record a reported bank transfer for verification.'],
-  ['payments.verify_manual', 'payments', 'verify_manual', 'Verify a manual payment against bank records.'],
+  ['payments.verify_manual', 'payments', 'verify_manual', 'Verify or reject a manual payment after checking the bank transaction.'],
+  ['payments.settings.read', 'payments', 'settings_read', 'View the studio bank-transfer settings.'],
+  ['payments.settings.manage', 'payments', 'settings_manage', 'Create and update bank-transfer details while the owner lock is disabled.'],
+  ['payments.settings.lock', 'payments', 'settings_lock', 'Lock or unlock bank-transfer settings. Reserved for the owner.'],
   ['payments.refund', 'payments', 'refund', 'Initiate or record authorised refunds.'],
   ['reports.read', 'reports', 'read', 'View management reports.'],
   ['settings.manage', 'settings', 'manage', 'Manage business settings.'],
@@ -71,14 +74,96 @@ const permissionDefinitions = [
 ] as const;
 
 const roleDefinitions: Array<{ code: string; name: string; description: string; permissions: string[] }> = [
-  { code: 'OWNER', name: 'Owner', description: 'Business owner with complete platform control.', permissions: permissionDefinitions.map(([code]) => code) },
-  { code: 'ADMIN', name: 'Administrator', description: 'Manages staff, permissions, configuration and daily operations.', permissions: permissionDefinitions.map(([code]) => code).filter((code) => !['settings.manage', 'users.approvals.read', 'users.roles.assign'].includes(code)) },
-  { code: 'SECRETARY', name: 'Secretary', description: 'Manages enquiries, customers, bookings, scheduling and customer communication.', permissions: ['dashboard.read', 'profile.read', 'profile.update', 'clients.read', 'clients.manage', 'leads.read', 'leads.manage', 'bookings.read', 'bookings.create', 'bookings.update', 'bookings.assign', 'sessions.read', 'sessions.manage', 'photos.selection.manage', 'photos.raw.read', 'photos.assign.read', 'photos.assign.manage', 'photos.approve', 'payments.read', 'payments.record_manual', 'reports.read', 'website.content.manage', 'media.read', 'media.manage', 'services.manage', 'categories.manage', 'packages.read', 'packages.manage', 'coupons.manage', 'announcements.manage'] },
-  { code: 'CAMERAMAN', name: 'Photographer / Cameraman', description: 'Handles assigned shoots, uploads original photographs and can also complete editing work assigned to them.', permissions: ['dashboard.read', 'profile.read', 'profile.update', 'bookings.read', 'sessions.read', 'sessions.update_own', 'photos.raw.read', 'photos.raw.upload', 'photos.edit.read', 'photos.edit.upload'] },
-  { code: 'PHOTO_EDITOR', name: 'Photo Editor', description: 'Works on assigned photo-editing jobs and uploads edited photographs.', permissions: ['dashboard.read', 'profile.read', 'profile.update', 'photos.raw.read', 'photos.edit.read', 'photos.edit.upload'] },
-  { code: 'PODCAST_EDITOR', name: 'Podcast Editor', description: 'Works on assigned podcast audio and video editing jobs.', permissions: ['dashboard.read', 'profile.read', 'profile.update', 'podcasts.jobs.read', 'podcasts.jobs.manage', 'podcasts.assets.download', 'podcasts.assets.upload'] },
-  { code: 'STAFF', name: 'General Staff', description: 'General staff access. Additional permissions are granted explicitly.', permissions: ['dashboard.read', 'profile.read', 'profile.update'] },
-  { code: 'CLIENT', name: 'Client', description: 'Optional customer account. Guest customers do not need a User account.', permissions: ['profile.read', 'profile.update', 'client.portal.read'] },
+  {
+    code: 'OWNER',
+    name: 'Owner',
+    description: 'Business owner with complete platform control, payment oversight and authority to lock sensitive settings.',
+    // Owner receives every seeded permission, including bank-settings lock/unlock.
+    permissions: permissionDefinitions.map(([code]) => code),
+  },
+  {
+    code: 'ADMIN',
+    name: 'Administrator',
+    description: 'Manages staff, configuration and daily operations, but cannot override owner-only controls.',
+    permissions: permissionDefinitions
+      .map(([code]) => code)
+      .filter((code) => ![
+        'settings.manage',
+        'users.approvals.read',
+        'users.roles.assign',
+        'payments.settings.lock',
+      ].includes(code)),
+  },
+  {
+    code: 'SECRETARY',
+    name: 'Secretary',
+    description: 'Handles day-to-day customer, booking and payment operations. Bank details can only be changed while the owner has unlocked payment settings.',
+    permissions: [
+      'dashboard.read',
+      'profile.read',
+      'profile.update',
+      'clients.read',
+      'clients.manage',
+      'leads.read',
+      'leads.manage',
+      'bookings.read',
+      'bookings.create',
+      'bookings.update',
+      'bookings.assign',
+      'sessions.read',
+      'sessions.manage',
+      'photos.selection.manage',
+      'photos.raw.read',
+      'photos.assign.read',
+      'photos.assign.manage',
+      'photos.approve',
+      'payments.read',
+      'payments.record_manual',
+      'payments.verify_manual',
+      'payments.settings.read',
+      'payments.settings.manage',
+      'reports.read',
+      'website.content.manage',
+      'media.read',
+      'media.manage',
+      'services.manage',
+      'categories.manage',
+      'packages.read',
+      'packages.manage',
+      'coupons.manage',
+      'announcements.manage',
+    ],
+  },
+  {
+    code: 'CAMERAMAN',
+    name: 'Photographer / Cameraman',
+    description: 'Handles assigned shoots, uploads original photographs and can also complete editing work assigned to them.',
+    permissions: ['dashboard.read', 'profile.read', 'profile.update', 'bookings.read', 'sessions.read', 'sessions.update_own', 'photos.raw.read', 'photos.raw.upload', 'photos.edit.read', 'photos.edit.upload'],
+  },
+  {
+    code: 'PHOTO_EDITOR',
+    name: 'Photo Editor',
+    description: 'Works on assigned photo-editing jobs and uploads edited photographs.',
+    permissions: ['dashboard.read', 'profile.read', 'profile.update', 'photos.raw.read', 'photos.edit.read', 'photos.edit.upload'],
+  },
+  {
+    code: 'PODCAST_EDITOR',
+    name: 'Podcast Editor',
+    description: 'Works on assigned podcast audio and video editing jobs.',
+    permissions: ['dashboard.read', 'profile.read', 'profile.update', 'podcasts.jobs.read', 'podcasts.jobs.manage', 'podcasts.assets.download', 'podcasts.assets.upload'],
+  },
+  {
+    code: 'STAFF',
+    name: 'General Staff',
+    description: 'General staff access. Additional permissions are granted explicitly.',
+    permissions: ['dashboard.read', 'profile.read', 'profile.update'],
+  },
+  {
+    code: 'CLIENT',
+    name: 'Client',
+    description: 'Optional customer account. Guest customers do not need a User account.',
+    permissions: ['profile.read', 'profile.update', 'client.portal.read'],
+  },
 ];
  const sitePageDefaults = [
     { slug: 'home', name: 'Homepage', title: 'Homepage', metaTitle: 'Obest Photo Studio | Stories worth keeping', metaDescription: 'Thoughtful photography for people, milestones and the details worth remembering.' },
@@ -102,29 +187,22 @@ async function main() {
     });
   }
 
-  for (const role of roleDefinitions) {
-    await prisma.role.upsert({
-      where: { code: role.code },
-      update: {
-        name: role.name,
-        description: role.description,
-        isActive: true,
-        permissions: {
-          deleteMany: {},
-          create: role.permissions.map((code) => ({ permission: { connect: { code } } })),
-        },
-      },
-      create: {
-        code: role.code,
-        name: role.name,
-        description: role.description,
-        isSystem: true,
-        permissions: {
-          create: role.permissions.map((code) => ({ permission: { connect: { code } } })),
-        },
-      },
-    });
+  // Fail early if a role references a permission that is not in permissionDefinitions.
+const seededPermissionCodes = new Set<string>(
+  permissionDefinitions.map(([code]) => code),
+);
+
+for (const role of roleDefinitions) {
+  const missingPermissions = role.permissions.filter(
+    (code) => !seededPermissionCodes.has(code),
+  );
+
+  if (missingPermissions.length > 0) {
+    throw new Error(
+      `Role ${role.code} references undefined permissions: ${missingPermissions.join(', ')}`,
+    );
   }
+}
 
   // Create the initial owner account after the OWNER role and its permissions exist.
   const ownerEmail = process.env.SEED_OWNER_EMAIL?.trim().toLowerCase();
@@ -401,7 +479,7 @@ console.log('Seeded initial service categories and linked existing demo packages
     },
   });
 
-  console.log('Seed completed: permissions, roles, initial owner, demo packages, coupon and seasonal announcement.');
+  console.log('Seed completed: permissions, roles, owner account, payment-settings permissions, demo packages, coupon and seasonal announcement.');
 }
 
 main()

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { catalogApi, type PublicCatalogPackage } from '../lib/catalog.api';
-import { bookingsApi, type BookingPaymentPlan } from '../lib/bookings.api';
+import { bookingsApi, type BookingPaymentPlan, type BookingPaymentMethod } from '../lib/bookings.api';
+import { manualTransfersApi } from '../lib/manual-transfers.api';
 import { BrandMark } from '../components/BrandMark';
 import { WhatsAppButton } from '../components/WhatsAppButton';
 
@@ -16,8 +17,11 @@ function Field({ label, value, onChange, type = 'text', required = false, placeh
 
 export function PublicBookingPage() {
   const { packageSlug = '' } = useParams();
+  const navigate = useNavigate();
   const [packages, setPackages] = useState<PublicCatalogPackage[]>([]);
   const [paystackEnabled, setPaystackEnabled] = useState(false);
+  const [bankTransferEnabled, setBankTransferEnabled] = useState(false);
+  const [paymentMethod, setPaymentMethod] = useState<BookingPaymentMethod>('PAYSTACK');
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -28,15 +32,19 @@ export function PublicBookingPage() {
   const [phone, setPhone] = useState('');
   const [preferredDate, setPreferredDate] = useState('');
   const [notes, setNotes] = useState('');
-  const [paymentPlan, setPaymentPlan] = useState<BookingPaymentPlan>('PAY_LATER');
+  const [paymentPlan, setPaymentPlan] = useState<BookingPaymentPlan>('PAY_IN_FULL_NOW');
   const [termsAccepted, setTermsAccepted] = useState(false);
 
   useEffect(() => {
     let active = true;
-    catalogApi.publicCatalog().then((response) => {
+    catalogApi.publicCatalog().then(async (response) => {
       if (!active) return;
       setPackages(response.data.packages);
       setPaystackEnabled(response.data.paymentOptions.paystackEnabled);
+      const transfer = await manualTransfersApi.publicSettings();
+      if (!active) return;
+      setBankTransferEnabled(transfer.data.enabled);
+      if (!response.data.paymentOptions.paystackEnabled && transfer.data.enabled) setPaymentMethod('BANK_TRANSFER');
     }).catch((caught: unknown) => {
       if (active) setError(caught instanceof Error ? caught.message : 'We could not load this package. Please try again.');
     }).finally(() => { if (active) setLoading(false); });
@@ -47,16 +55,26 @@ export function PublicBookingPage() {
   const packagePrice = packageItem?.currentPriceKobo ?? packageItem?.priceKobo ?? 0;
   const hasActivePromotion = Boolean(packageItem && packagePrice < packageItem.priceKobo);
   const depositAmount = packageItem ? Math.ceil((packagePrice * packageItem.depositPercentage) / 100) : 0;
-  const onlinePaymentAvailable = paystackEnabled;
+  const immediatePaymentAvailable = paystackEnabled || bankTransferEnabled;
   const canPayLater = Boolean(packageItem?.allowPayLater && packageItem.paymentPolicy !== 'FULL_PAYMENT');
-  const canPayDeposit = Boolean(onlinePaymentAvailable && packageItem && packageItem.paymentPolicy !== 'FULL_PAYMENT');
-  const canPayInFull = onlinePaymentAvailable;
+  const canPayDeposit = Boolean(immediatePaymentAvailable && packageItem && packageItem.paymentPolicy !== 'FULL_PAYMENT');
+  const canPayInFull = immediatePaymentAvailable;
+  // Prefer immediate full payment as the default. Pay Later remains available
+  // whenever the package allows it, but it is never preselected while an
+  // immediate payment option is available.
   const availablePaymentPlans: BookingPaymentPlan[] = [
-    ...(canPayLater ? ['PAY_LATER' as const] : []),
     ...(canPayInFull ? ['PAY_IN_FULL_NOW' as const] : []),
     ...(canPayDeposit ? ['PAY_DEPOSIT_NOW' as const] : []),
+    ...(canPayLater ? ['PAY_LATER' as const] : []),
   ];
   const hasPaymentOption = availablePaymentPlans.length > 0;
+
+  // A new package booking starts with the standard full-payment preference.
+  // The availability effect below will select the first permitted fallback
+  // (deposit, then Pay Later) when full payment is not available.
+  useEffect(() => {
+    setPaymentPlan('PAY_IN_FULL_NOW');
+  }, [packageSlug]);
 
   useEffect(() => {
     if (!packageItem || !availablePaymentPlans.length) return;
@@ -77,6 +95,7 @@ export function PublicBookingPage() {
         phone: phone.trim(),
         packageId: packageItem.id,
         paymentPlan,
+        ...(paymentPlan !== 'PAY_LATER' ? { paymentMethod } : {}),
         occasion: packageItem.category || packageItem.name,
         termsAccepted: true,
         ...(trimmedEmail ? { email: trimmedEmail } : {}),
@@ -85,6 +104,10 @@ export function PublicBookingPage() {
       });
       if (response.data.authorizationUrl) {
         window.location.assign(response.data.authorizationUrl);
+        return;
+      }
+      if (response.data.receiptUploadToken) {
+        navigate(`/booking/transfer#${encodeURIComponent(response.data.receiptUploadToken)}`);
         return;
       }
       setConfirmation({ reference: response.data.reference, message: response.data.message, totalKobo: response.data.totalKobo });
@@ -105,21 +128,22 @@ export function PublicBookingPage() {
       <section className="rounded-[1.75rem] border border-[#e3e9e2] bg-white p-5 sm:p-8"><div><p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#a17c4e]">Let's plan your session</p><h2 className="mt-3 font-serif text-3xl text-[#254f62]">Complete your booking</h2><p className="mt-3 text-sm leading-7 text-[#71838a]">Add your details to complete your booking. Our team will follow up with you about the session arrangements.</p></div>
         {error && <div role="alert" className="mt-5 rounded-xl border border-[#eed8d0] bg-[#fff6f2] px-4 py-3 text-xs text-[#a85f4e]">{error}</div>}
         <form onSubmit={(event) => void submitBooking(event)} className="mt-7 space-y-7">
-          <div><h3 className="text-xs font-bold uppercase tracking-[0.15em] text-[#78908a]">Your details</h3><div className="mt-4 grid gap-4 sm:grid-cols-2"><Field label="First name" value={firstName} onChange={setFirstName} required/><Field label="Last name" value={lastName} onChange={setLastName} required/><Field label="Email address" value={email} onChange={setEmail} type="email" required={paymentPlan !== 'PAY_LATER'} placeholder="you@example.com"/><Field label="Phone / WhatsApp number" value={phone} onChange={setPhone} type="tel" required placeholder="e.g. 080…"/></div></div>
+          <div><h3 className="text-xs font-bold uppercase tracking-[0.15em] text-[#78908a]">Your details</h3><div className="mt-4 grid gap-4 sm:grid-cols-2"><Field label="First name" value={firstName} onChange={setFirstName} required/><Field label="Last name" value={lastName} onChange={setLastName} required/><Field label="Email address" value={email} onChange={setEmail} type="email" required={paymentPlan !== 'PAY_LATER' && paymentMethod === 'PAYSTACK'} placeholder="you@example.com"/><Field label="Phone / WhatsApp number" value={phone} onChange={setPhone} type="tel" required placeholder="e.g. 080…"/></div></div>
           <div><h3 className="text-xs font-bold uppercase tracking-[0.15em] text-[#78908a]">Your session</h3><div className="mt-4 grid gap-4 sm:grid-cols-2"><Field label="Preferred date" value={preferredDate} onChange={setPreferredDate} type="date" min={today} required/><div className="sm:col-span-2"><label className="block text-xs font-semibold text-[#526e70]">Additional details<textarea rows={4} value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Tell us about your preferred style, event details, number of people or anything we should know." className="mt-2 w-full resize-y rounded-xl border border-[#dfe7df] bg-white px-4 py-3 text-sm font-normal leading-6 text-[#315564] outline-none transition placeholder:text-[#a4b1ae] focus:border-[#8cae9d] focus:ring-4 focus:ring-[#e7f0e9]"/></label></div></div></div>
-          <div><div className="flex items-center justify-between gap-3"><h3 className="text-xs font-bold uppercase tracking-[0.15em] text-[#78908a]">Payment preference</h3><span className="text-[10px] text-[#95a19a]">Secure checkout</span></div><div className="mt-4 grid gap-3">
-            {onlinePaymentAvailable && <>
-              <label className={`flex cursor-pointer gap-3 rounded-xl border p-4 transition ${paymentPlan === 'PAY_IN_FULL_NOW' ? 'border-[#7da18c] bg-[#f3f8f2]' : 'border-[#e4eae3] hover:bg-[#fbfcf9]'}`}><input type="radio" name="paymentPlan" value="PAY_IN_FULL_NOW" checked={paymentPlan === 'PAY_IN_FULL_NOW'} onChange={() => setPaymentPlan('PAY_IN_FULL_NOW')} className="mt-1 accent-[#44775f]"/><span className="flex-1"><strong className="block text-sm text-[#315767]">Pay in full now</strong><span className="mt-1 block text-xs text-[#819198]">Pay {formatNaira(packagePrice)} securely through Paystack.</span></span></label>
-              {packageItem.paymentPolicy !== 'FULL_PAYMENT' && <label className={`flex cursor-pointer gap-3 rounded-xl border p-4 transition ${paymentPlan === 'PAY_DEPOSIT_NOW' ? 'border-[#7da18c] bg-[#f3f8f2]' : 'border-[#e4eae3] hover:bg-[#fbfcf9]'}`}><input type="radio" name="paymentPlan" value="PAY_DEPOSIT_NOW" checked={paymentPlan === 'PAY_DEPOSIT_NOW'} onChange={() => setPaymentPlan('PAY_DEPOSIT_NOW')} className="mt-1 accent-[#44775f]"/><span className="flex-1"><strong className="block text-sm text-[#315767]">Pay a deposit now</strong><span className="mt-1 block text-xs text-[#819198]">Pay {packageItem.depositPercentage}% ({formatNaira(depositAmount)}) now; the balance is settled later.</span></span></label>}
+          <div><div className="flex items-center justify-between gap-3"><h3 className="text-xs font-bold uppercase tracking-[0.15em] text-[#78908a]">Payment preference</h3><span className="text-[10px] text-[#95a19a]">Choose how to pay</span></div><div className="mt-4 grid gap-3">
+            {immediatePaymentAvailable && <>
+              <label className={`flex cursor-pointer gap-3 rounded-xl border p-4 transition ${paymentPlan === 'PAY_IN_FULL_NOW' ? 'border-[#7da18c] bg-[#f3f8f2]' : 'border-[#e4eae3] hover:bg-[#fbfcf9]'}`}><input type="radio" name="paymentPlan" value="PAY_IN_FULL_NOW" checked={paymentPlan === 'PAY_IN_FULL_NOW'} onChange={() => setPaymentPlan('PAY_IN_FULL_NOW')} className="mt-1 accent-[#44775f]"/><span className="flex-1"><strong className="block text-sm text-[#315767]">Pay in full now</strong><span className="mt-1 block text-xs text-[#819198]">Pay {formatNaira(packagePrice)} now using your selected payment method.</span></span></label>
+              {packageItem.paymentPolicy !== 'FULL_PAYMENT' && <label className={`flex cursor-pointer gap-3 rounded-xl border p-4 transition ${paymentPlan === 'PAY_DEPOSIT_NOW' ? 'border-[#7da18c] bg-[#f3f8f2]' : 'border-[#e4eae3] hover:bg-[#fbfcf9]'}`}><input type="radio" name="paymentPlan" value="PAY_DEPOSIT_NOW" checked={paymentPlan === 'PAY_DEPOSIT_NOW'} onChange={() => setPaymentPlan('PAY_DEPOSIT_NOW')} className="mt-1 accent-[#44775f]"/><span className="flex-1"><strong className="block text-sm text-[#315767]">Pay a deposit now</strong><span className="mt-1 block text-xs text-[#819198]">Pay {packageItem.depositPercentage}% ({formatNaira(depositAmount)}) now; settle the balance later.</span></span></label>}
             </>}
+            {paymentPlan !== 'PAY_LATER' && immediatePaymentAvailable && <div className="mt-2 rounded-xl border border-[#e4eae3] p-4"><p className="text-xs font-bold text-[#526e70]">Payment method</p><div className="mt-3 grid gap-3 sm:grid-cols-2">{paystackEnabled && <label className={`flex cursor-pointer items-start gap-2 rounded-lg border p-3 ${paymentMethod === 'PAYSTACK' ? 'border-[#7da18c] bg-[#f3f8f2]' : 'border-[#e4eae3]'}`}><input type="radio" name="paymentMethod" checked={paymentMethod === 'PAYSTACK'} onChange={() => setPaymentMethod('PAYSTACK')} className="mt-1"/><span><strong className="block text-xs">Paystack</strong><span className="mt-1 block text-[10px] text-[#819198]">Secure online checkout</span></span></label>}{bankTransferEnabled && <label className={`flex cursor-pointer items-start gap-2 rounded-lg border p-3 ${paymentMethod === 'BANK_TRANSFER' ? 'border-[#7da18c] bg-[#f3f8f2]' : 'border-[#e4eae3]'}`}><input type="radio" name="paymentMethod" checked={paymentMethod === 'BANK_TRANSFER'} onChange={() => setPaymentMethod('BANK_TRANSFER')} className="mt-1"/><span><strong className="block text-xs">Manual bank transfer</strong><span className="mt-1 block text-[10px] text-[#819198]">Transfer to the studio and upload your receipt</span></span></label>}</div></div>}
             {canPayLater && <label className={`flex cursor-pointer gap-3 rounded-xl border p-4 transition ${paymentPlan === 'PAY_LATER' ? 'border-[#7da18c] bg-[#f3f8f2]' : 'border-[#e4eae3] hover:bg-[#fbfcf9]'}`}><input type="radio" name="paymentPlan" value="PAY_LATER" checked={paymentPlan === 'PAY_LATER'} onChange={() => setPaymentPlan('PAY_LATER')} className="mt-1 accent-[#44775f]"/><span className="flex-1"><strong className="block text-sm text-[#315767]">Pay later</strong><span className="mt-1 block text-xs text-[#819198]">Submit your booking now. The studio will follow up with you about payment and session arrangements.</span></span></label>}
-            {!onlinePaymentAvailable && canPayLater && <p className="rounded-xl bg-[#f8f5ee] p-3 text-xs leading-6 text-[#8a7756]">Online checkout is being configured. You can complete your booking now and the studio will follow up with payment instructions.</p>}
+            {!immediatePaymentAvailable && canPayLater && <p className="rounded-xl bg-[#f8f5ee] p-3 text-xs leading-6 text-[#8a7756]">Online payment is being configured. You can complete your booking now and the studio will follow up with payment instructions.</p>}
             {!hasPaymentOption && <p className="rounded-xl border border-[#eed8d0] bg-[#fff6f2] p-4 text-xs leading-6 text-[#a85f4e]">This package currently requires online payment, but secure checkout is not configured. Please contact the studio to complete your booking.</p>}
           </div></div>
           <label className="flex items-start gap-3 text-xs leading-6 text-[#71838a]"><input type="checkbox" checked={termsAccepted} onChange={(event) => setTermsAccepted(event.target.checked)} className="mt-1 accent-[#44775f]"/><span>I understand that my selected date is my preferred date. The studio will follow up with me to finalise the session arrangements.</span></label>
           <div className="rounded-xl bg-[#f7f8f4] p-4"><div className="flex items-center justify-between text-xs text-[#829196]"><span>Package total</span><strong className="text-sm text-[#315767]">{formatNaira(packagePrice)}</strong></div>{paymentPlan === 'PAY_DEPOSIT_NOW' && <div className="mt-2 flex items-center justify-between text-xs text-[#829196]"><span>Due now</span><strong className="text-sm text-[#315767]">{formatNaira(depositAmount)}</strong></div>}<p className="mt-3 text-[10px] leading-5 text-[#91a09a]">Any active package promotion is already reflected in this price. The studio server recalculates the amount before secure checkout.</p></div>
           <button type="submit" disabled={submitting || !termsAccepted || !hasPaymentOption || !availablePaymentPlans.includes(paymentPlan)} className="w-full rounded-full bg-[#315c6e] px-6 py-4 text-sm font-semibold text-white shadow-sm transition hover:bg-[#396a7b] disabled:cursor-not-allowed disabled:opacity-50">{submitting ? 'Submitting booking…' : !hasPaymentOption ? 'Contact the studio' : paymentPlan === 'PAY_LATER' ? 'Submit booking' : 'Continue to secure payment'}</button>
-          <p className="text-center text-[10px] leading-5 text-[#97a29c]">Your contact details are used to manage your booking and communicate important session updates. Card details are handled securely by Paystack.</p>
+          <p className="text-center text-[10px] leading-5 text-[#97a29c]">Your contact details are used to manage your booking and communicate important session updates. Paystack checkout and manual bank transfers are handled through their respective secure flows.</p>
         </form>
       </section>
     </div>

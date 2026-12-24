@@ -2,6 +2,7 @@ import { apiRequest } from './api-client';
 import type { ApiEnvelope } from '../types';
 
 export type BookingPaymentPlan = 'PAY_IN_FULL_NOW' | 'PAY_DEPOSIT_NOW' | 'PAY_LATER';
+export type BookingPaymentMethod = 'PAYSTACK' | 'BANK_TRANSFER';
 
 export interface CreateBookingInput {
   firstName: string;
@@ -10,6 +11,7 @@ export interface CreateBookingInput {
   phone: string;
   packageId: string;
   paymentPlan: BookingPaymentPlan;
+  paymentMethod?: BookingPaymentMethod;
   preferredDate?: string;
   occasion: string;
   serviceLocation?: string;
@@ -26,11 +28,19 @@ export interface CreatedBooking {
   couponDiscountKobo: number;
   discountKobo: number;
   paymentPlan: BookingPaymentPlan;
-  paymentStatus: 'UNPAID';
+  paymentMethod: BookingPaymentMethod | null;
+  paymentStatus: 'UNPAID' | 'PARTIALLY_PAID' | 'PAID';
   amountDueNowKobo: number;
   amountRemainingKobo: number;
   authorizationUrl: string | null;
   paymentReference: string | null;
+  receiptUploadToken: string | null;
+  bankTransferDetails: {
+    bankName: string;
+    accountName: string;
+    accountNumber: string;
+    instructions: string | null;
+  } | null;
   message: string;
 }
 
