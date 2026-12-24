@@ -13,7 +13,7 @@ async function startServer() {
 
     httpServer.listen(env.API_PORT, () => {
       const prefix = env.API_PREFIX.replace(/^\/+|\/+$/g, '');
-
+https://obest-studio.vercel.app/
       console.log(
         `Obest Photo Studio API: http://localhost:${env.API_PORT}/${prefix}`,
       );
