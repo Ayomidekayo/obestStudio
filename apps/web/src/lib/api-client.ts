@@ -5,10 +5,22 @@ interface ApiErrorPayload {
 }
 
 async function parseResponse<T>(response: Response): Promise<T> {
-  const payload = await response.json().catch(() => ({})) as T & ApiErrorPayload;
-  if (!response.ok) {
-    throw new Error(payload.message ?? `Request failed with status ${response.status}.`);
+  const contentType = response.headers.get('content-type') ?? '';
+
+  if (!contentType.toLowerCase().includes('application/json')) {
+    throw new Error(
+      `Expected JSON from the API but received ${contentType || 'an unknown content type'}. Request: ${response.url}. Check your Vercel API rewrite and VITE_API_BASE_URL.`,
+    );
   }
+
+  const payload = await response.json() as T & ApiErrorPayload;
+
+  if (!response.ok) {
+    throw new Error(
+      payload.message ?? `Request failed with status ${response.status}.`,
+    );
+  }
+
   return payload;
 }
 
