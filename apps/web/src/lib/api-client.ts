@@ -7,14 +7,153 @@ interface ApiErrorPayload {
   message?: string;
 }
 
-let refreshInFlight: Promise<boolean> | null = null;
+export interface AuthDebugRecord {
+  timestamp: string;
+  method: string;
+  url: string;
+  status: number;
+  outcome: 'SUCCESS' | 'FAILED';
+  contentType: string;
+  message?: string;
+  staffStatus?: string;
+  roleAssigned?: boolean;
+  permissionCount?: number;
+  nextStep?: string;
+}
+
+const AUTH_DEBUG_KEY = 'obest_auth_debug_v1';
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function isAuthRequest(url: string): boolean {
+  return /\/auth\/staff\/(login|me|refresh)(?:[/?]|$)/i.test(url);
+}
+
+export function getAuthDebugRecords(): AuthDebugRecord[] {
+  try {
+    const stored = sessionStorage.getItem(AUTH_DEBUG_KEY);
+
+    if (!stored) return [];
+
+    const parsed: unknown = JSON.parse(stored);
+
+    return Array.isArray(parsed)
+      ? (parsed as AuthDebugRecord[])
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function clearAuthDebugRecords(): void {
+  try {
+    sessionStorage.removeItem(AUTH_DEBUG_KEY);
+  } catch {
+    // Diagnostics storage is optional.
+  }
+}
+
+function saveAuthDebugRecord(record: AuthDebugRecord): void {
+  if (!isAuthRequest(record.url)) return;
+
+  try {
+    const records = getAuthDebugRecords();
+
+    records.push(record);
+
+    sessionStorage.setItem(
+      AUTH_DEBUG_KEY,
+      JSON.stringify(records.slice(-30))
+    );
+  } catch {
+    // Do not interrupt the API request if storage is unavailable.
+  }
+
+  const logger = record.outcome === 'SUCCESS' ? console.info : console.error;
+
+  logger(`[AUTH DIAGNOSTIC] ${record.method} ${record.url}`, record);
+}
+
+function recordAuthResponse(
+  response: Response,
+  method: string,
+  payload: unknown,
+  outcome: 'SUCCESS' | 'FAILED',
+  message?: string
+): void {
+  const data = isRecord(payload) ? payload.data : undefined;
+
+  const user =
+    isRecord(data) && isRecord(data.user)
+      ? data.user
+      : isRecord(data)
+        ? data
+        : undefined;
+
+  const permissions =
+    user && Array.isArray(user.permissions)
+      ? user.permissions
+      : undefined;
+
+  const nextStep =
+    isRecord(data) && typeof data.nextStep === 'string'
+      ? data.nextStep
+      : undefined;
+
+  const responseMessage =
+    isRecord(payload) && typeof payload.message === 'string'
+      ? payload.message
+      : message;
+
+  saveAuthDebugRecord({
+    timestamp: new Date().toISOString(),
+    method,
+    url: response.url,
+    status: response.status,
+    outcome,
+    contentType: response.headers.get('content-type') ?? '',
+    ...(responseMessage ? { message: responseMessage } : {}),
+    ...(user && typeof user.status === 'string'
+      ? { staffStatus: user.status }
+      : {}),
+    ...(user && typeof user.roleAssigned === 'boolean'
+      ? { roleAssigned: user.roleAssigned }
+      : {}),
+    ...(permissions ? { permissionCount: permissions.length } : {}),
+    ...(nextStep ? { nextStep } : {}),
+  });
+}
+
+function recordNetworkFailure(
+  url: string,
+  method: string,
+  error: unknown
+): void {
+  if (!isAuthRequest(url)) return;
+
+  saveAuthDebugRecord({
+    timestamp: new Date().toISOString(),
+    method,
+    url,
+    status: 0,
+    outcome: 'FAILED',
+    contentType: '',
+    message:
+      error instanceof Error
+        ? error.message
+        : String(error),
+  });
+}
 
 // --------------------------------------------------
 // RESPONSE PARSER
 // --------------------------------------------------
 
 async function parseResponse<T>(
-  response: Response
+  response: Response,
+  method = 'GET'
 ): Promise<T> {
   const contentType =
     response.headers.get('content-type') ?? '';
@@ -35,29 +174,40 @@ async function parseResponse<T>(
         url: response.url,
         status: response.status,
         contentType,
-        responseBody: body.slice(0, 2000),
       });
+
+      recordAuthResponse(
+        response,
+        method,
+        {},
+        'FAILED',
+        'The API returned invalid JSON.'
+      );
 
       throw new Error('The API returned invalid JSON.');
     }
   }
 
   if (!response.ok) {
+    const message =
+      isRecord(payload) && typeof payload.message === 'string'
+        ? payload.message
+        : `Request failed with status ${response.status}.`;
+
+    recordAuthResponse(
+      response,
+      method,
+      payload,
+      'FAILED',
+      message
+    );
+
     console.error('[API RESPONSE ERROR]', {
       url: response.url,
       status: response.status,
-      statusText: response.statusText,
+      message,
       contentType,
-      responseBody: body.slice(0, 2000),
     });
-
-    const message =
-      typeof payload === 'object' &&
-      payload !== null &&
-      'message' in payload &&
-      typeof payload.message === 'string'
-        ? payload.message
-        : `Request failed with status ${response.status}.`;
 
     throw new Error(message);
   }
@@ -67,19 +217,25 @@ async function parseResponse<T>(
   }
 
   if (!isJson) {
-    console.error('[API UNEXPECTED RESPONSE]', {
-      url: response.url,
-      status: response.status,
-      contentType,
-      responseBody: body.slice(0, 2000),
-    });
+    recordAuthResponse(
+      response,
+      method,
+      {},
+      'FAILED',
+      `Expected JSON but received ${contentType || 'unknown content type'}.`
+    );
 
     throw new Error(
-      `Expected JSON from the API but received ${
-        contentType || 'an unknown content type'
-      }. Check the API deployment and rewrite configuration.`
+      `Expected JSON from the API but received ${contentType || 'an unknown content type'}.`
     );
   }
+
+  recordAuthResponse(
+    response,
+    method,
+    payload,
+    'SUCCESS'
+  );
 
   return payload as T;
 }
@@ -87,6 +243,8 @@ async function parseResponse<T>(
 // --------------------------------------------------
 // REFRESH SESSION
 // --------------------------------------------------
+
+let refreshInFlight: Promise<boolean> | null = null;
 
 function refreshSession(): Promise<boolean> {
   if (!refreshInFlight) {
@@ -97,8 +255,6 @@ function refreshSession(): Promise<boolean> {
         const response = await fetch(url, {
           method: 'POST',
           credentials: 'include',
-          // No Content-Type header is needed because
-          // this request does not send a body.
         });
 
         const contentType =
@@ -109,40 +265,31 @@ function refreshSession(): Promise<boolean> {
           contentType.toLowerCase().includes('+json');
 
         if (!response.ok || !isJson) {
-          const responseBody = await response
-            .clone()
-            .text()
-            .catch(() => '');
+          const message = `Session refresh failed with status ${response.status}.`;
 
-          console.error('[AUTH REFRESH FAILED]', {
-            url,
-            status: response.status,
-            statusText: response.statusText,
-            contentType,
-            responseBody: responseBody.slice(0, 2000),
-          });
+          recordAuthResponse(
+            response,
+            'POST',
+            {},
+            'FAILED',
+            message
+          );
 
           return false;
         }
 
-        console.info('[AUTH REFRESH SUCCESS]', {
-          url,
-          status: response.status,
-        });
+        const payload = await response.clone().json().catch(() => ({}));
+
+        recordAuthResponse(
+          response,
+          'POST',
+          payload,
+          'SUCCESS'
+        );
 
         return true;
       } catch (error) {
-        console.error('[AUTH REFRESH NETWORK ERROR]', {
-          url,
-          error:
-            error instanceof Error
-              ? {
-                  name: error.name,
-                  message: error.message,
-                  stack: error.stack,
-                }
-              : String(error),
-        });
+        recordNetworkFailure(url, 'POST', error);
 
         return false;
       } finally {
@@ -174,6 +321,7 @@ export async function apiRequest<T>(
   }
 
   const url = `${API_BASE_URL}${path}`;
+  const method = init.method ?? 'GET';
 
   const requestOptions: RequestInit = {
     ...init,
@@ -186,65 +334,37 @@ export async function apiRequest<T>(
   try {
     response = await fetch(url, requestOptions);
   } catch (error) {
-    console.error('[API NETWORK ERROR]', {
-      url,
-      method: init.method ?? 'GET',
-      error:
-        error instanceof Error
-          ? {
-              name: error.name,
-              message: error.message,
-              stack: error.stack,
-            }
-          : String(error),
-    });
+    recordNetworkFailure(url, method, error);
 
     throw error;
   }
 
-  const isRefreshRequest = path.includes(
-    '/auth/staff/refresh'
-  );
+  const isRefreshRequest = path.includes('/auth/staff/refresh');
 
   if (
     response.status === 401 &&
     retryAfterRefresh &&
     !isRefreshRequest
   ) {
-    console.warn('[API AUTH RETRY]', {
+    console.warn('[AUTH] Request returned 401. Attempting refresh.', {
       url,
-      message: 'Request returned 401. Attempting session refresh.',
+      method,
     });
 
     const refreshed = await refreshSession();
 
     if (refreshed) {
-      console.info('[API AUTH RETRYING REQUEST]', {
-        url,
-      });
-
       try {
         response = await fetch(url, requestOptions);
       } catch (error) {
-        console.error('[API RETRY NETWORK ERROR]', {
-          url,
-          error:
-            error instanceof Error
-              ? error.message
-              : String(error),
-        });
+        recordNetworkFailure(url, method, error);
 
         throw error;
       }
-    } else {
-      console.error('[API AUTH RETRY ABORTED]', {
-        url,
-        message: 'Session refresh failed.',
-      });
     }
   }
 
-  return parseResponse<T>(response);
+  return parseResponse<T>(response, method);
 }
 
 // --------------------------------------------------
